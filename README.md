@@ -54,6 +54,34 @@ Cada tarea se implementa aislada, se verifica con typecheck y lint, y la revisa 
 
 Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto clave es que **el navegador nunca habla con GitHub**: le pide el análisis a la API propia, y es el servidor el que consulta a GitHub y devuelve la ciudad por stream a medida que la construye.
 
+### En palabras
+
+1. **El usuario pega la URL** del repo en la home. `parseRepoUrl` saca `owner` y `repo`, y el navegador va a `/city/owner/repo`.
+2. **La página de la ciudad busca el repo en la base.**
+   - Si la ciudad existe, la muestra y termina el flujo: no se llama a la API ni a GitHub.
+   - Si no existe, monta `Analyzer` en el navegador.
+3. **`Analyzer` le pide el análisis a la API** con `POST /api/analyze`, a través de `analyze.action.ts`.
+4. **La API decide si hace falta analizar:**
+   - valida el body con Zod (si es inválido, responde 400 y no abre el stream);
+   - abre el stream;
+   - vuelve a buscar en la base: si la ciudad apareció mientras tanto, responde `cached` y cierra;
+   - chequea el límite por IP: si se superó, responde `error` y cierra.
+5. **La API llama a `analyze()`** y le pasa `owner`, `repo`, `signal` y `emit`.
+6. **`analyze()` hace el análisis** y va avisando cada avance con `emit`:
+   - pide a GitHub los datos del repo y emite `meta`;
+   - pide el árbol de archivos, arma el plano de la ciudad y emite `layout`;
+   - pide los commits por tandas y emite `metrics` después de cada una;
+   - al final calcula el calor y **devuelve el `City` completo** a la API.
+
+   Cada vez que `analyze()` llama a `emit`, la API escribe ese evento en el stream y el navegador lo recibe al instante. La información sale de `analyze()` hacia el navegador, nunca al revés.
+7. **La API recibe el `City`,** lo valida con Zod, lo guarda en la base, emite `done` y cierra el stream.
+8. **En el navegador, `analyze.action.ts` lee el stream** línea por línea, valida cada evento con Zod y actualiza el store de Zustand.
+9. **Los componentes reaccionan al store:** la ciudad aparece en gris con `layout`, se va coloreando con cada `metrics` y queda la versión final con `done`.
+
+En resumen: **el servidor produce y transmite, el navegador recibe, valida y muestra.**
+
+> Hay dos "analyze" y no son lo mismo. `analyze()` corre en el **servidor** y hace el análisis. `analyze.action.ts` corre en el **navegador** y solo pide el análisis y lee el stream.
+
 ### Vista general
 
 ```mermaid

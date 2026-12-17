@@ -1,6 +1,42 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --breakpoint-sm: initial;
+  --breakpoint-lg: initial;
+
+  --color-dominant: #0b0f14;
+  --color-structural: #161c24;
+  --color-accent: #4d8dff;
+  --color-ink: #e8ecf1;
+  --color-muted: #8a94a3;
+  --color-line: #232b36;
+
+  /* Escala de calor de la escena (§10.5): visualización de datos, no parte del 60/30/10. */
+  --color-heat-none: #64748b;
+  --color-heat-low: #facc15;
+  --color-heat-mid: #f97316;
+  --color-heat-high: #dc2626;
+
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+}
+
+/* Retícula de plano detrás del hero; se desvanece hacia los bordes para no competir con el texto. */
+@utility bg-blueprint {
+  background-image:
+    linear-gradient(to right, var(--color-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-line) 1px, transparent 1px);
+  background-size: 2rem 2rem;
+  mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, black 20%, transparent 75%);
+}
+
+/* Regla de escala de plano: línea base con una marca cada 1rem y una mayor cada 5rem. */
+@utility bg-ruler {
+  background-image:
+    linear-gradient(var(--color-line), var(--color-line)),
+    repeating-linear-gradient(to right, var(--color-muted) 0 1px, transparent 1px 5rem),
+    repeating-linear-gradient(to right, var(--color-line) 0 1px, transparent 1px 1rem);
+  background-size: 100% 1px, 100% 0.75rem, 100% 0.375rem;
+  background-position: left bottom, left bottom, left bottom;
+  background-repeat: no-repeat, repeat-x, repeat-x;
 }
