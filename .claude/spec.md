@@ -1,0 +1,439 @@
+# Especificación técnica: Repolis
+
+## 1. Stack
+| Capa | Tecnología | Motivo |
+|---|---|---|
+| Framework | Next.js (App Router) + TypeScript | Front y API en un solo proyecto desplegable en Vercel; rutas dinámicas e imágenes OG |
+| 3D | three + @react-three/fiber + @react-three/drei | Three.js declarativo integrado con React |
+| Estado cliente | Zustand | Suscripciones selectivas (el hover no re-renderiza la escena) y lectura sin renders dentro de `useFrame` |
+| Estilos | Tailwind CSS | UI rápida y consistente |
+| Validación | Zod | Tipos y validación del body de la API, de los eventos del stream y de las columnas JSONB. Todos los esquemas viven en `lib/validations/` |
+| Base de datos | PostgreSQL (Neon) + Prisma ORM 7 con `@prisma/adapter-pg` | Tipado y migraciones; modelo híbrido con columnas y JSONB (§5.3) |
+| Layout | d3-hierarchy | Treemap para ubicar barrios y edificios |
+| Concurrencia | p-limit | Limitar requests paralelos a GitHub |
+| Datos | API REST de GitHub con `fetch` nativo | Sin clonar repos |
+| Tests | Ninguno (por ahora) | Ver §14 |
+| CI y hooks | GitHub Actions + husky | Lint y typecheck antes de que algo llegue a `master` (§14) |
+| Deploy | Vercel (Hobby) | |
+
+Runtime: toda ruta que use la base de datos o el análisis corre en **Node.js** (no Edge).
+
+## 2. Variables de entorno
+| Variable | Descripción |
+|---|---|
+| `GITHUB_TOKEN` | Token fine-grained de GitHub con acceso de solo lectura a repos públicos. Solo servidor. |
+| `DATABASE_URL` | Connection string de Neon **con pooling** (host `-pooler`). La usa la app en runtime. |
+| `DIRECT_URL` | Connection string **directa** de Neon. La usa la CLI de Prisma (migraciones). |
+| `IP_HASH_SALT` | Salt para hashear IPs en el límite por IP. |
+| `NEXT_PUBLIC_SITE_URL` | URL pública del sitio (metadata y OG). |
+
+Se leen directo de `process.env`, sin validación ni tipado propio. En local viven en `.env.local`. Ninguna variable sin prefijo `NEXT_PUBLIC_` llega al cliente.
+
+## 3. Configuración (`lib/config.ts`)
+```ts
+export const config = {
+  MAX_FILES: 5000,              // archivos después de filtrar
+  MAX_COMMITS: 300,             // ventana de análisis
+  COMMITS_PER_PAGE: 100,
+  COMMIT_CHUNK_SIZE: 30,        // commits por tanda (las tandas van en orden cronológico)
+  COMMIT_CONCURRENCY: 10,       // requests paralelos dentro de una tanda
+  MAX_FILES_PER_COMMIT: 100,    // commits más grandes se descartan (formateos, refactors masivos)
+  MIN_RATE_LIMIT_REMAINING: 400,
+  ANALYSES_PER_IP_PER_HOUR: 5,
+  IGNORED_PATTERNS: [
+    /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/,
+    /\.min\.(js|css)$/,
+    /(^|\/)(dist|build|vendor)\//,
+    /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|pdf|zip)$/i,
+  ],
+  LAYOUT: {
+    CELL: 2,            // lado de la celda por archivo
+    SLAB_H: 0.3,        // alto de cada plataforma de barrio
+    MIN_H: 0.5,         // altura mínima de un edificio
+    MAX_H_MIN: 8,       // límites para MAX_H (ver §7.2)
+    MAX_H_MAX: 40,
+    FOOTPRINT: 0.6,     // proporción de la celda que ocupa el edificio
+    PADDING_OUTER: 1,   // calle alrededor de cada barrio
+    PADDING_INNER: 0.5, // separación entre elementos
+  },
+  FEATURED_REPOS: ['expressjs/express', 'axios/axios', 'pmndrs/zustand', 'vuejs/core'], // verificar que entren en MAX_FILES
+} as const;
+```
+
+## 4. Estructura de carpetas
+```
+.github/
+  workflows/ci.yml                      # CI: lint + typecheck (§14)
+.husky/
+  pre-push                              # lint + typecheck antes de cada push (§14)
+app/
+  page.tsx                              # Home: input + ciudades destacadas
+  city/[owner]/[repo]/page.tsx          # Vista de la ciudad
+  city/[owner]/[repo]/opengraph-image.tsx
+  api/analyze/route.ts                  # POST: análisis con streaming
+components/
+  city/        # CityCanvas, Districts, Buildings, DistrictLabels, Tooltip
+  ui/          # RepoInput, ProgressPanel, BuildingPanel, Legend, ColorModeToggle, ErrorState, Analyzer
+lib/
+  github/      # client.ts (fetch base a la API de GitHub), parseRepoUrl.ts
+  analysis/    # buildHierarchy.ts, metrics.ts, heat.ts, layout.ts, analyze.ts
+  db/          # prisma.ts, cityMapper.ts
+  generated/   # cliente de Prisma generado (en .gitignore)
+  validations/ # esquemas Zod: city.ts, api.ts, stream.ts
+  config.ts
+prisma/
+  schema.prisma
+  migrations/
+service/
+  repo/
+    repo.query.ts            # GitHub: requests 1 y 2 (§6.3)
+  tree/
+    tree.query.ts            # GitHub: request 3 (§6.3)
+  commits/
+    commits.query.ts         # GitHub: requests 4 y 5 (§6.3)
+  analyze/
+    analyze.action.ts        # POST /api/analyze (lo usa Analyzer)
+  city/
+    city.query.ts            # findByRepo, listFeatured
+    city.action.ts           # upsertCity, touchCheckedAt
+  rateLimit/
+    rateLimit.query.ts       # countRecent
+    rateLimit.action.ts      # register (+ limpieza de filas viejas)
+store/
+  cityStore.ts
+scripts/
+  seed-featured.ts
+prisma.config.ts
+```
+
+**Peticiones:** toda petición (HTTP a GitHub o a la API propia, y todo acceso a la base con Prisma) vive en `service/`, salvo los handlers de `app/api`. Una subcarpeta por entidad (`service/<entidad>/`): las lecturas (`GET`, `find`, `count`) van en `<entidad>.query.ts` y las escrituras (`POST`, `PUT`, `PATCH`, `DELETE`, `create`, `upsert`, `update`, `delete`) en `<entidad>.action.ts`. Ningún componente, handler ni módulo de `lib` hace `fetch` directo ni usa `prisma` directo.
+
+## 5. Modelo de datos
+
+### 5.1 Forma de los datos (se define con Zod en `lib/validations/city.ts`; acá en notación TS)
+Es la forma que usan la API, el stream y el cliente.
+```ts
+type District = {
+  path: string;          // '' para la raíz
+  name: string;
+  level: number;         // 0 = raíz
+  x: number; z: number;  // centro en el plano
+  w: number; d: number;  // ancho (x) y profundidad (z)
+  y: number;             // base de la plataforma = level * SLAB_H
+};
+
+type Building = {
+  path: string;
+  name: string;
+  ext: string;           // extensión en minúscula, '' si no tiene
+  size: number;          // bytes
+  x: number; z: number;
+  w: number;             // lado de la base (cuadrada)
+  h: number;             // altura
+  y: number;             // base del edificio (encima de su barrio)
+  commits: number;       // churn en la ventana
+  linesChanged: number;  // additions + deletions en la ventana
+  topAuthors: string[];  // hasta 3
+  authorsCount: number;
+  lastModified: string | null; // ISO; null si no aparece en la ventana
+  heat: number;          // 0..1
+};
+
+type City = {
+  owner: string;         // minúscula
+  repo: string;          // minúscula
+  fullName: string;      // como lo devuelve GitHub
+  description: string | null;
+  stars: number;
+  defaultBranch: string;
+  headSha: string;
+  featured: boolean;
+  analyzedAt: string;    // ISO
+  checkedAt: string;     // ISO, última comparación del HEAD
+  stats: {
+    files: number; folders: number; totalSize: number;
+    commitsAnalyzed: number; commitsSkipped: number;
+    windowFrom: string | null; windowTo: string | null;
+  };
+  world: { w: number; d: number };
+  districts: District[];   // array plano
+  buildings: Building[];   // array plano: el índice es el instanceId en la escena
+};
+```
+
+### 5.2 Esquema de Prisma (`prisma/schema.prisma`)
+```prisma
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model City {
+  id              String    @id @default(cuid())
+  owner           String
+  repo            String
+  fullName        String
+  description     String?
+  stars           Int
+  defaultBranch   String
+  headSha         String
+  featured        Boolean   @default(false)
+  analyzedAt      DateTime
+  checkedAt       DateTime
+  files           Int
+  folders         Int
+  totalSize       Int
+  commitsAnalyzed Int
+  commitsSkipped  Int
+  windowFrom      DateTime?
+  windowTo        DateTime?
+  worldW          Float
+  worldD          Float
+  districts       Json      // District[] (validado con Zod)
+  buildings       Json      // Building[] (validado con Zod)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([owner, repo])
+  @@index([featured])
+  @@map("cities")
+}
+
+model RateLimit {
+  id        Int      @id @default(autoincrement())
+  ipHash    String
+  createdAt DateTime @default(now())
+
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("rate_limits")
+}
+```
+
+### 5.3 Por qué un modelo híbrido
+- Una ciudad tiene hasta 5.000 edificios y **siempre se lee y se escribe entera**. Normalizarla en tablas `District` y `Building` implicaría insertar miles de filas por análisis y volver a armarlas en cada lectura, sin ningún beneficio para la v1.
+- Por eso, lo que se consulta o filtra (`owner`, `repo`, `featured`, stats) son columnas reales con índices, y `districts`/`buildings` van en columnas `Json` (JSONB en Postgres).
+- Como Prisma tipa las columnas `Json` de forma genérica, se validan con Zod al leer y al escribir.
+- Si a futuro hacen falta consultas entre repos (por ejemplo, "los archivos más calientes de todas las ciudades"), se puede agregar una tabla `Building` normalizada.
+
+### 5.4 Conexión
+- `prisma.config.ts` (raíz): carga `.env.local` con dotenv (`config({ path: '.env.local' })`) y define `schema: 'prisma/schema.prisma'`, `migrations.path: 'prisma/migrations'` y `datasource.url: env('DIRECT_URL')`. Lo usa solo la CLI.
+- `lib/db/prisma.ts`: `new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) })`, importando el cliente desde `lib/generated/prisma/client`. Se cachea en `globalThis` para reutilizar la instancia entre invocaciones serverless y evitar instancias duplicadas con el hot reload.
+- `lib/db/cityMapper.ts` expone mappers entre la fila de Prisma y el `City` de Zod:
+  - `toCity(row)`: arma el `City`, convierte fechas a ISO y valida `districts`/`buildings` con Zod.
+  - `fromCity(city)`: convierte al formato de Prisma (fechas a `Date`, arrays a JSON).
+- Las lecturas de ciudades están en `service/city/city.query.ts` y las escrituras en `service/city/city.action.ts`, usando estos mappers.
+- Upsert (`city.action.ts`): `prisma.city.upsert({ where: { owner_repo: { owner, repo } }, create, update })`. El `update` nunca pisa `featured` (solo el seed lo pone en `true`).
+
+## 6. Integración con GitHub
+
+### 6.1 Parseo de URL (`parseRepoUrl.ts`)
+Acepta `https://github.com/owner/repo`, `github.com/owner/repo` y `owner/repo`, con `.git` final, barra final o subrutas (`/tree/...`, `/blob/...`) que se ignoran. Valida `owner` y `repo` con `[A-Za-z0-9._-]+`. Devuelve `{ owner, repo }` en minúscula o el error `INVALID_URL`.
+
+### 6.2 Cliente (`client.ts`)
+- `fetch` a `https://api.github.com` con `Authorization: Bearer ${GITHUB_TOKEN}` y `Accept: application/vnd.github+json`.
+- Lee `x-ratelimit-remaining` y `x-ratelimit-reset` de cada respuesta.
+- Traduce errores: 404 → `REPO_NOT_FOUND`; 403/429 con remaining en 0 → `RATE_LIMITED` (con `resetAt`); resto → `GITHUB_ERROR`.
+- Recibe un `AbortSignal` para cortar si el cliente se desconecta.
+
+### 6.3 Secuencia de requests
+Las funciones viven en `service/repo/repo.query.ts`, `service/tree/tree.query.ts` y `service/commits/commits.query.ts` y usan el cliente de §6.2.
+
+| # | Request | Para qué |
+|---|---|---|
+| 1 | `GET /repos/{owner}/{repo}` | `full_name`, `description`, `stargazers_count`, `default_branch`, `size`. Si `size === 0` → `REPO_EMPTY`. Si el rate limit restante es menor a `MIN_RATE_LIMIT_REMAINING` → `RATE_LIMITED`. |
+| 2 | `GET /repos/{owner}/{repo}/branches/{default_branch}` | `headSha` (`commit.sha`) y SHA del árbol (`commit.commit.tree.sha`). |
+| 3 | `GET /repos/{owner}/{repo}/git/trees/{treeSha}?recursive=1` | Todos los archivos con `path` y `size`. Si `truncated === true` → `REPO_TOO_LARGE`. |
+| 4 | `GET /repos/{owner}/{repo}/commits?sha={branch}&per_page=100&page=N` | Hasta `MAX_COMMITS`. Se descartan merges (`parents.length > 1`). Acá vienen el autor y la fecha. |
+| 5 | `GET /repos/{owner}/{repo}/commits/{sha}` (uno por commit) | `files` con `filename`, `status`, `additions`, `deletions`, `previous_filename`. |
+
+Presupuesto: ~3 + 3 + 300 ≈ 306 requests por análisis. Un repo privado responde 404 (el token solo ve repos públicos).
+
+### 6.4 Filtrado del árbol
+- Solo entradas `type === 'blob'` (se ignoran los submódulos).
+- Se excluyen las rutas que matchean `IGNORED_PATTERNS`.
+- Si quedan más de `MAX_FILES` → `REPO_TOO_LARGE`.
+- Las carpetas se derivan de las rutas que quedaron (una carpeta vacía tras el filtro no existe).
+
+### 6.5 Procesamiento de commits
+- Los commits (sin merges) se procesan en tandas de `COMMIT_CHUNK_SIZE`, **del más nuevo al más viejo**. Dentro de una tanda, los detalles se piden en paralelo con `p-limit(COMMIT_CONCURRENCY)`; las tandas son secuenciales y cada una se procesa en orden.
+- Un commit que modifica más de `MAX_FILES_PER_COMMIT` archivos se descarta (`commitsSkipped++`).
+- **Renombres:** se mantiene un mapa `alias` (ruta vieja → ruta actual). Por cada archivo del commit: `actual = resolve(filename)` siguiendo el mapa; si `status === 'renamed'`, se agrega `alias[previous_filename] = actual`. Como se procesa del más nuevo al más viejo, los commits anteriores al renombre se atribuyen al nombre actual.
+- Solo se acumulan métricas de rutas que existen en el árbol filtrado.
+- Por archivo: `commits += 1`, `linesChanged += additions + deletions`, autor (login de GitHub si existe, sino el nombre del commit) y `lastModified` = fecha del commit más nuevo que lo tocó.
+- Al terminar cada tanda se emite un evento `metrics` (§8.2).
+
+## 7. Análisis y layout (`lib/analysis`)
+
+### 7.1 Jerarquía
+`buildHierarchy(files)` arma un árbol `{ name, path, children }` a partir de las rutas. Cada archivo es una hoja con `value = 1`.
+
+### 7.2 Layout (treemap)
+- `d3.hierarchy(root).sum(d => d.value)` + `d3.treemap().tile(d3.treemapSquarify)` con `paddingOuter(PADDING_OUTER)` y `paddingInner(PADDING_INNER)`.
+- Tamaño del mundo proporcional a la cantidad de archivos, para que los edificios tengan un tamaño parecido en cualquier repo: `lado = ceil(sqrt(files)) * CELL`.
+- El treemap devuelve `x0, y0, x1, y1`, que se mapean al plano `x/z` centrado en el origen (`y` es la altura).
+- Barrio: centro, `w`, `d` e `y = level * SLAB_H`.
+- Edificio: centro de su celda, `w = min(anchoCelda, profCelda) * FOOTPRINT`, `y = (nivelDelBarrioPadre + 1) * SLAB_H`.
+- Altura con escala logarítmica, para que los archivos enormes no aplasten al resto:
+  `h = MIN_H + (MAX_H - MIN_H) * log(size + 1) / log(maxSize + 1)`, con `MAX_H = clamp(lado * 0.3, MAX_H_MIN, MAX_H_MAX)`.
+- Todos los valores son ajustables. El layout se calcula en el servidor; el cliente solo dibuja.
+
+### 7.3 Heat (`heat.ts`, compartido entre cliente y servidor)
+- `commits = 0` → `heat = 0`.
+- Resto: percentil de su `commits` entre los archivos con `commits > 0` (los empates comparten percentil), normalizado a `(0, 1]`.
+- Se usa percentil y no `commits / max` para que un único archivo extremo no deje a todos los demás del mismo color.
+
+### 7.4 Orquestador (`analyze.ts`)
+`analyze({ owner, repo, signal, emit }): Promise<City>`
+1. Repo y rama (requests 1 y 2) → `emit(meta)`.
+2. Árbol (3) → filtrado → jerarquía → layout → `emit(layout)`.
+3. Commits (4 y 5) por tandas → `emit(metrics)` después de cada tanda.
+4. Heat final → arma el `City` completo y lo devuelve.
+
+No depende de HTTP ni de la base de datos: lo usan tanto `/api/analyze` como `scripts/seed-featured.ts`.
+
+## 8. API
+
+### 8.1 `POST /api/analyze`
+- `runtime = 'nodejs'`, `dynamic = 'force-dynamic'`, `maxDuration = 60`.
+- Body: `{ owner: string, repo: string, force?: boolean }`.
+- Body inválido → JSON 400. Todo lo demás se responde por stream.
+- Respuesta: `Content-Type: application/x-ndjson; charset=utf-8`, `Cache-Control: no-store`. Un evento JSON por línea.
+
+Lógica:
+1. Validar el body con el esquema de `lib/validations/api.ts`.
+2. Abrir el stream (`ReadableStream`; cada evento es `JSON.stringify(evento) + '\n'`).
+3. Si la ciudad existe en la base:
+   - `force` falso → emitir `cached` y cerrar.
+   - `force` verdadero → pedir solo repo y rama (requests 1 y 2). Si `headSha` no cambió → actualizar `checkedAt`, emitir `unchanged` y cerrar.
+4. Chequear el límite por IP (IP = primer valor de `x-forwarded-for`, guardada como `sha256(ip + IP_HASH_SALT)`): contar filas de `rate_limits` de esa IP en la última hora. Si se superó → evento `error` con `IP_LIMIT`.
+5. Registrar el uso de la IP (y borrar las filas de más de una hora) y correr `analyze()` con un `emit` que escribe en el stream.
+6. Validar el `City` con Zod, hacer upsert (conservando `featured`), emitir `done` y cerrar.
+7. Si el cliente se desconecta (`request.signal`), se aborta el análisis.
+
+### 8.2 Eventos del stream (`lib/validations/stream.ts`, unión discriminada por `type`)
+```ts
+{ type: 'progress', stage: 'repo' | 'tree' | 'layout' | 'commits' | 'saving', done?: number, total?: number }
+{ type: 'meta', data: { fullName, description, stars, defaultBranch, headSha } }
+{ type: 'layout', data: { world, districts, buildings } }   // buildings con métricas en 0
+{ type: 'metrics', data: { counts: [index: number, commits: number][] } } // valores acumulados de los edificios tocados en la tanda
+{ type: 'cached' }
+{ type: 'unchanged' }
+{ type: 'done', data: City }
+{ type: 'error', code: ErrorCode, message: string, resetAt?: string }
+```
+
+### 8.3 Códigos de error
+| Código | Cuándo | Mensaje para el usuario |
+|---|---|---|
+| `INVALID_URL` | URL u `owner/repo` inválido | "Eso no parece un repositorio de GitHub." |
+| `REPO_NOT_FOUND` | 404 | "No encontramos ese repo. ¿Existe y es público?" |
+| `REPO_EMPTY` | Repo sin contenido | "Este repo está vacío: no hay ciudad para construir." |
+| `REPO_TOO_LARGE` | Árbol truncado o más de `MAX_FILES` | "Este repo es demasiado grande (máximo 5.000 archivos)." |
+| `RATE_LIMITED` | Rate limit de GitHub bajo | "Llegamos al límite de uso de GitHub. Probá en X minutos o mirá una ciudad destacada." |
+| `IP_LIMIT` | Superó `ANALYSES_PER_IP_PER_HOUR` | "Hiciste muchos análisis seguidos. Probá en un rato o mirá una ciudad destacada." |
+| `GITHUB_ERROR` | Otro error de GitHub | "GitHub respondió con un error. Probá de nuevo." |
+| `INTERNAL` | Error inesperado | "Algo salió mal de nuestro lado." |
+
+## 9. Páginas y flujos
+
+### 9.1 Home (`/`)
+- Server component: lee las ciudades con `featured: true` y muestra tarjetas (nombre, estrellas, cantidad de archivos). Para las tarjetas se seleccionan solo las columnas necesarias, sin `districts` ni `buildings`.
+- `RepoInput` (cliente): valida con `parseRepoUrl` y navega a `/city/{owner}/{repo}`.
+
+### 9.2 Ciudad (`/city/[owner]/[repo]`)
+- Server component: busca la ciudad en la base.
+  - **Existe** → renderiza `CityCanvas` con los datos y el botón "Actualizar".
+  - **No existe** → renderiza `Analyzer` (cliente), que llama a `/api/analyze` y construye la ciudad en vivo.
+- `generateMetadata`: título, descripción e imagen OG.
+
+### 9.3 Flujo: ciudad nueva (streaming)
+1. `Analyzer` llama a `service/analyze/analyze.action.ts`, que hace `POST /api/analyze` y lee el body con `response.body.getReader()` + `TextDecoder`, separa por `\n` y valida cada evento con Zod.
+2. `progress` → actualiza `ProgressPanel`.
+3. `layout` → la ciudad aparece en gris con la animación de crecimiento.
+4. `metrics` → actualiza `liveCommits` en el store; el cliente recalcula el heat con `heat.ts` y los edificios se colorean.
+5. `done` → reemplaza los datos en vivo por el `City` final (fuente de verdad).
+6. `cached` → `router.refresh()` para que la página lea la base.
+7. `error` → `ErrorState` con link a las ciudades destacadas.
+
+### 9.4 Flujo: actualizar
+"Actualizar" → `POST /api/analyze` con `force: true`. Si llega `unchanged` → aviso "La ciudad ya está al día". Si cambió, sigue el flujo de §9.3 sobre la ciudad actual.
+
+### 9.5 Imagen OG (`opengraph-image.tsx`)
+`ImageResponse` de `next/og`, 1200×630: nombre del repo, estrellas, cantidad de archivos y un plano visto desde arriba con los barrios de nivel ≤ 2 dibujados como rectángulos (divs con posición absoluta).
+
+## 10. Escena 3D
+
+### 10.1 Base
+- `<Canvas dpr={[1, 2]}>` con fondo oscuro y `fog` para dar profundidad.
+- Cámara en perspectiva con posición inicial calculada según `world` (vista diagonal de toda la ciudad).
+- `MapControls` de drei: arrastrar para desplazarse, rotar con botón derecho y zoom con la rueda. Límites de zoom y de ángulo polar para no meterse bajo el piso.
+- Luces: `ambientLight` + `directionalLight`. Sin sombras en v1 (performance).
+
+### 10.2 Barrios
+Un `InstancedMesh` de cajas (una instancia por barrio), con alto `SLAB_H` y color según `level` (tonos oscuros alternados).
+
+### 10.3 Edificios
+- Un único `InstancedMesh` con `buildings.length` instancias. La geometría de caja se traslada (`geometry.translate(0, 0.5, 0)`) para que el origen quede en la base.
+- Matriz de cada instancia: posición `(x, y, z)`, escala `(w, h, w)`.
+- Color con `setColorAt` según el modo activo; `instanceColor.needsUpdate = true` al cambiar.
+- **Animación de crecimiento:** al recibir el layout, la escala en Y va de 0 a `h` en ~800 ms con easing. Las matrices se actualizan en `useFrame` solo mientras dura la animación.
+- **Interacción:** `onPointerMove`, `onPointerOut` y `onClick` del `InstancedMesh` devuelven `instanceId`, que es el índice en `buildings`. Hover → tooltip con el nombre; click → `selectedIndex` en el store. El seleccionado se resalta con un color más claro.
+
+### 10.4 Etiquetas
+Solo para barrios de nivel 1 (carpetas de la raíz), con `Text` de drei sobre la plataforma. Nunca etiquetas por edificio.
+
+### 10.5 Colores
+- **Calor:** `heat = 0` → `#64748b`; de 0 a 1, gradiente `#facc15` → `#f97316` → `#dc2626`.
+- **Lenguaje:** mapa de extensión a color (ts, tsx, js, jsx, json, css, md, py, go, rs, etc.); el resto en gris. La leyenda muestra las 8 extensiones más frecuentes del repo.
+
+### 10.6 Performance
+- Un draw call para edificios y uno para barrios.
+- El hover no re-renderiza la escena: se guarda en el store y solo el tooltip se suscribe a ese valor.
+- Dentro de `useFrame` el estado se lee con `useCityStore.getState()`, sin suscribirse.
+- Objetivo: ~60 fps con 5.000 edificios.
+
+## 11. Estado cliente (`store/cityStore.ts`, Zustand)
+```ts
+{
+  city: City | null;                    // datos finales o en construcción
+  liveCommits: Record<number, number>;  // durante el streaming
+  status: 'idle' | 'analyzing' | 'ready' | 'error';
+  progress: { stage: string; done?: number; total?: number } | null;
+  error: { code: ErrorCode; message: string; resetAt?: string } | null;
+  colorMode: 'heat' | 'language';
+  hoveredIndex: number | null;
+  selectedIndex: number | null;
+}
+```
+Cada componente se suscribe con selectores puntuales (`useCityStore(s => s.hoveredIndex)`), nunca al store entero.
+
+`BuildingPanel` muestra: ruta, tamaño formateado, commits, líneas cambiadas, autores principales, último cambio y link a `https://github.com/{fullName}/blob/{defaultBranch}/{path}`.
+
+## 12. Ciudades destacadas
+`scripts/seed-featured.ts` se corre localmente con tsx y las variables de `.env.local`: ejecuta `analyze()` para cada repo de `FEATURED_REPOS` y hace upsert con `featured: true`. Volver a correrlo actualiza las ciudades.
+
+## 13. Seguridad y límites
+- `GITHUB_TOKEN` solo en el servidor; token fine-grained de solo lectura sobre repos públicos.
+- Validación con Zod (esquemas en `lib/validations/`) del body de la API, de cada evento del stream en el cliente y de las columnas JSONB al leer y escribir.
+- IPs guardadas solo como hash. Postgres no tiene TTL: cada vez que se registra un uso, se borran las filas de `rate_limits` con más de una hora.
+- Concurrencia: en v1 no se deduplican dos análisis simultáneos del mismo repo (se acepta el doble gasto).
+
+## 14. Tests
+Por ahora **no se usa Vitest ni ninguna herramienta de testing**, y no se escriben tests, hasta que el usuario diga lo contrario. La verificación de cada tarea es typecheck y lint, más la prueba manual en la app.
+
+- Scripts: `npm run lint` (`eslint`) y `npm run typecheck` (`next typegen && tsc --noEmit`). El `next typegen` hace falta porque `next-env.d.ts` está en `.gitignore` y no existe en un clon limpio.
+- **CI** (`.github/workflows/ci.yml`, GitHub Actions): corre en push a `develop` y en pull requests hacia `master`. Node 22, `npm ci`, lint y typecheck.
+- **Hook local** (husky, `.husky/pre-push`): corre lint y typecheck antes de cada push y lo cancela si alguno falla. Se instala solo con el script `"prepare": "husky"`.
+- Para que el CI bloquee el merge, `master` necesita una regla de protección en GitHub que exija el check `check`.
+
+## 15. Deploy
+- Base en Neon (tier gratuito, se puede crear desde el Marketplace de Vercel). Funciones de Vercel en la misma región que la base.
+- Variables de §2 cargadas en Vercel.
+- El cliente de Prisma se genera en el build: script `"postinstall": "prisma generate"` (la carpeta `lib/generated` está en `.gitignore`).
+- Migraciones en producción con `prisma migrate deploy`, corridas a mano o desde CI **antes** del deploy, nunca en el build de Vercel (así los deploys de preview no tocan la base de producción).
+- Después del primer deploy, correr el seed contra la base de producción.
