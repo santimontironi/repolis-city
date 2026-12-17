@@ -54,7 +54,92 @@ Cada tarea se implementa aislada, se verifica con typecheck y lint, y la revisa 
 
 Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto clave es que **el navegador nunca habla con GitHub**: le pide el análisis a la API propia, y es el servidor el que consulta a GitHub y devuelve la ciudad por stream a medida que la construye.
 
-### 1. Del input a la página
+### Vista general
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Usuario
+    participant P as Página /city
+    participant AN as Analyzer + Zustand
+    participant API as /api/analyze
+    participant F as analyze()
+    participant GH as GitHub API
+    participant DB as Base de datos
+
+    U->>P: escribe la URL del repo y navega a /city/owner/repo
+    P->>DB: ¿existe la ciudad?
+    alt existe
+        DB-->>P: City guardado
+        P-->>U: muestra CityCanvas (fin, sin GitHub)
+    else no existe
+        P-->>AN: monta Analyzer en el navegador
+        AN->>API: POST owner, repo
+        API->>API: valida el body con Zod (inválido = 400)
+        API-->>AN: abre el stream NDJSON
+        API->>DB: ¿existe? (carreras, llamadas directas, force)
+        API->>DB: chequea y registra el límite por IP
+        API->>F: analyze(owner, repo, signal, emit)
+        F->>GH: repo y rama
+        F-->>AN: emit(meta)
+        F->>GH: árbol de archivos
+        F->>F: jerarquía y treemap
+        F-->>AN: emit(layout): ciudad gris
+        loop por cada tanda de commits
+            F->>GH: commits
+            F-->>AN: emit(metrics): se colorea
+        end
+        F-->>API: return City
+        API->>DB: valida con Zod y hace upsert
+        API-->>AN: evento done y cierra el stream
+        AN-->>U: ciudad final en CityCanvas
+    end
+```
+
+Las flechas punteadas que salen de `analyze()` hacia el navegador son llamadas a `emit`: `analyze()` llama a `emit(evento)`, la API lo escribe en el stream y el navegador lo recibe al instante.
+
+### Quién hace qué
+
+| Pieza | Dónde corre | Responsabilidad |
+|---|---|---|
+| `RepoInput` | Navegador | Recibe la URL, la convierte en `owner/repo` con `parseRepoUrl` y navega a la página de la ciudad |
+| Página `/city/[owner]/[repo]` | Servidor | Decide **qué mostrar**: si la ciudad ya está en la base la renderiza directo; si no, monta `Analyzer` |
+| `Analyzer` | Navegador | Llama a la API, lee el stream y guarda cada evento en el store |
+| `/api/analyze` | Servidor | Decide **si hace falta analizar** (body, base, límite por IP), corre `analyze()`, guarda el resultado y transmite |
+| `analyze()` | Servidor | El análisis en sí: consulta GitHub, arma la ciudad y avisa cada avance con `emit`. No sabe nada de HTTP ni de la base |
+| Store (Zustand) | Navegador | Guarda el estado de la ciudad y la UI; cada componente lee solo la parte que usa |
+
+### ¿Por qué la base se consulta dos veces?
+
+No es una repetición: cada control responde una pregunta distinta.
+
+- **La página** decide qué mostrar. Si la ciudad existe, la renderiza en el servidor sin stream ni análisis, y `generateMetadata` arma el título y la imagen para compartir el link.
+- **La API** protege el análisis. Es un endpoint público (se puede llamar sin pasar por la página); dos personas pueden abrir el mismo repo nuevo a la vez y la segunda recibe `cached` en lugar de analizar de nuevo; y el botón "Actualizar" (`force: true`) necesita comparar el `headSha` para saber si el repo cambió.
+
+### Glosario
+
+| Término | Qué es |
+|---|---|
+| **Stream** | Respuesta HTTP que no llega toda junta: el servidor la va escribiendo de a partes y el navegador las lee apenas llegan. Así la ciudad se construye en vivo en vez de esperar al final |
+| **NDJSON** | Formato del stream: un objeto JSON por línea (*Newline-Delimited JSON*). El navegador corta por `\n` y parsea cada línea por separado |
+| **Evento** | Cada línea del stream. Tiene un `type` que dice qué es: `progress`, `meta`, `layout`, `metrics`, `cached`, `unchanged`, `done` o `error` |
+| **`emit`** | Función que la API le pasa a `analyze()` como parámetro. `analyze()` la llama cada vez que tiene algo para contar (`emit({ type: 'layout', ... })`) y la API la implementa escribiendo ese evento en el stream. Gracias a esto `analyze()` no depende de HTTP: el script de ciudades destacadas la usa con otro `emit` |
+| **`signal`** | Señal de cancelación (`AbortSignal`). Si el usuario cierra la pestaña, la API la activa y `analyze()` deja de pedirle datos a GitHub |
+| **`City`** | El objeto final con toda la ciudad: datos del repo, barrios, edificios y métricas. Es lo que devuelve `analyze()`, lo que se guarda en la base y lo que llega en el evento `done` |
+| **`layout`** | Posición y tamaño de cada barrio y edificio, calculados con un *treemap* (d3-hierarchy). Llega antes que los commits, por eso la ciudad aparece primero en gris |
+| **`metrics`** | Cantidad de commits por archivo, enviada por tandas. Con eso se calcula el *heat* |
+| **Heat** | "Calor" de un edificio, de 0 a 1, según su percentil de commits. Define el color: neutro = poco tocado, rojo = zona caliente |
+| **`force`** | Flag del botón "Actualizar". Pide re-analizar una ciudad que ya existe |
+| **`headSha`** | Hash del último commit de la rama principal. Si no cambió desde el último análisis, la API responde `unchanged` sin volver a analizar |
+| **`cached` / `unchanged`** | Eventos que cierran el stream sin analizar: la ciudad ya estaba guardada, o se pidió actualizar y el repo no cambió |
+| **Upsert** | Insertar o actualizar en una sola operación: si la ciudad no existe se crea, si existe se reemplaza |
+| **Límite por IP** | Máximo de análisis por hora por visitante, para no agotar el cupo de la API de GitHub. La IP se guarda hasheada, nunca en claro |
+| **Zod** | Librería de validación. Se usa en los tres bordes: el body que llega a la API, cada evento que llega al navegador y los datos que se leen o escriben en la base |
+| **Zustand** | Store de estado del navegador. Guarda `city`, `liveCommits`, `progress`, `colorMode`, hover y selección. Cada componente se suscribe solo a lo que usa (mover el mouse re-renderiza el tooltip, no la escena de 5.000 edificios) y el loop 3D lo lee sin provocar renders |
+
+### En detalle
+
+#### 1. Del input a la página
 
 ```
 [NAVEGADOR] RepoInput
@@ -71,7 +156,7 @@ Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto 
    └── NO ──► monta <Analyzer> en el navegador
 ```
 
-### 2. El servidor analiza y transmite
+#### 2. El servidor analiza y transmite
 
 ```
 [NAVEGADOR] Analyzer
@@ -80,10 +165,12 @@ Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto 
 [SERVIDOR] /api/analyze
    │  1. valida el body ───────── inválido ──► 400 JSON ──► FIN
    │  2. abre el stream (NDJSON: un evento JSON por línea)
-   │  3. ¿ya está en la base? ─── SÍ ────────► evento cached ──► FIN
+   │  3. ¿ya está en la base?
+   │       ├─ sin force ───────────────────────► evento cached ────► FIN
+   │       └─ con force y mismo headSha ───────► evento unchanged ─► FIN
    │  4. límite por IP ─────────── superado ──► evento error ───► FIN
    │  5. registra el uso de la IP
-   │  6. corre analyze()
+   │  6. corre analyze({ owner, repo, signal, emit })
    ▼
 [SERVIDOR] analyze()                                  ┌────────────┐
    │  datos del repo y rama  ── GET /repos/... ──────►│            │
@@ -105,9 +192,9 @@ Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto 
    │  cierra el stream
 ```
 
-`═══►` = evento que viaja por el stream hacia el navegador.
+`═══►` = llamada a `emit`: un evento que viaja por el stream hacia el navegador.
 
-### 3. El navegador construye la ciudad en vivo
+#### 3. El navegador construye la ciudad en vivo
 
 ```
 [NAVEGADOR] lectura del stream
