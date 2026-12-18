@@ -1,0 +1,49 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model City {
+  id              String    @id @default(cuid())
+  owner           String
+  repo            String
+  fullName        String
+  description     String?
+  stars           Int
+  defaultBranch   String
+  headSha         String
+  featured        Boolean   @default(false)
+  analyzedAt      DateTime
+  checkedAt       DateTime
+  files           Int
+  folders         Int
+  totalSize       Int
+  commitsAnalyzed Int
+  commitsSkipped  Int
+  windowFrom      DateTime?
+  windowTo        DateTime?
+  worldW          Float
+  worldD          Float
+  districts       Json      // District[] (validado con Zod)
+  buildings       Json      // Building[] (validado con Zod)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([owner, repo])
+  @@index([featured])
+  @@map("cities")
+}
+
+model RateLimit {
+  id        Int      @id @default(autoincrement())
+  ipHash    String
+  createdAt DateTime @default(now())
+
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("rate_limits")
+}
