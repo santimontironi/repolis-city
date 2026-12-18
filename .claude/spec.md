@@ -22,12 +22,11 @@ Runtime: toda ruta que use la base de datos o el análisis corre en **Node.js** 
 | Variable | Descripción |
 |---|---|
 | `GITHUB_TOKEN` | Token fine-grained de GitHub con acceso de solo lectura a repos públicos. Solo servidor. |
-| `DATABASE_URL` | Connection string de Neon **con pooling** (host `-pooler`). La usa la app en runtime. |
-| `DIRECT_URL` | Connection string **directa** de Neon. La usa la CLI de Prisma (migraciones). |
+| `DATABASE_URL` | Connection string de Postgres. La usan la app en runtime y la CLI de Prisma (migraciones). |
 | `IP_HASH_SALT` | Salt para hashear IPs en el límite por IP. |
 | `NEXT_PUBLIC_SITE_URL` | URL pública del sitio (metadata y OG). |
 
-Se leen directo de `process.env`, sin validación ni tipado propio. En local viven en `.env.local`. Ninguna variable sin prefijo `NEXT_PUBLIC_` llega al cliente.
+Se leen directo de `process.env`, sin validación ni tipado propio. En local viven en `.env.local`. En desarrollo, `DATABASE_URL` apunta a un Postgres local; en producción, a Neon. Ninguna variable sin prefijo `NEXT_PUBLIC_` llega al cliente.
 
 ## 3. Configuración (`lib/config.ts`)
 ```ts
@@ -221,7 +220,7 @@ model RateLimit {
 - Si a futuro hacen falta consultas entre repos (por ejemplo, "los archivos más calientes de todas las ciudades"), se puede agregar una tabla `Building` normalizada.
 
 ### 5.4 Conexión
-- `prisma.config.ts` (raíz): carga `.env.local` con dotenv (`config({ path: '.env.local' })`) y define `schema: 'prisma/schema.prisma'`, `migrations.path: 'prisma/migrations'` y `datasource.url: env('DIRECT_URL')`. Lo usa solo la CLI.
+- `prisma.config.ts` (raíz): carga `.env.local` con dotenv (`config({ path: '.env.local' })`) y define `schema: 'prisma/schema.prisma'`, `migrations.path: 'prisma/migrations'` y `datasource.url: process.env.DATABASE_URL` (no `env()`, que falla si falta la variable y rompería `prisma generate` en el `postinstall` y en el CI). Lo usa solo la CLI.
 - `lib/db/prisma.ts`: `new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) })`, importando el cliente desde `lib/generated/prisma/client`. Se cachea en `globalThis` para reutilizar la instancia entre invocaciones serverless y evitar instancias duplicadas con el hot reload.
 - `lib/db/cityMapper.ts` expone mappers entre la fila de Prisma y el `City` de Zod:
   - `toCity(row)`: arma el `City`, convierte fechas a ISO y valida `districts`/`buildings` con Zod.

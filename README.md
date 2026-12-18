@@ -255,7 +255,7 @@ No es una repetición: cada control responde una pregunta distinta.
 
 ## Desarrollo local
 
-Requiere Node.js y un archivo `.env.local` con las variables de [`spec.md` §2](.claude/spec.md) (`GITHUB_TOKEN`, `DATABASE_URL`, `DIRECT_URL`, `IP_HASH_SALT`, `NEXT_PUBLIC_SITE_URL`).
+Requiere Node.js y un archivo `.env.local` con las variables de [`spec.md` §2](.claude/spec.md) (`GITHUB_TOKEN`, `DATABASE_URL`, `IP_HASH_SALT`, `NEXT_PUBLIC_SITE_URL`).
 
 ```bash
 npm install
