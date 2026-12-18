@@ -80,6 +80,16 @@ Qué pasa desde que el usuario escribe un repo hasta que ve la ciudad. El punto 
 
 En resumen: **el servidor produce y transmite, el navegador recibe, valida y muestra.**
 
+```
+analyze()            API                      navegador
+─────────            ───                      ─────────
+emit(meta)    ──►  escribe línea  ──stream──►  Zustand → título
+emit(layout)  ──►  escribe línea  ──stream──►  Zustand → ciudad gris
+emit(metrics) ──►  escribe línea  ──stream──►  Zustand → se colorea
+return City   ──►  valida, guarda,
+                   escribe "done" ──stream──►  Zustand → ciudad final
+```
+
 > Hay dos "analyze" y no son lo mismo. `analyze()` corre en el **servidor** y hace el análisis. `analyze.action.ts` corre en el **navegador** y solo pide el análisis y lee el stream.
 
 ### Vista general
