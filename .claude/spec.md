@@ -39,6 +39,7 @@ export const config = {
   MAX_FILES_PER_COMMIT: 100,    // commits más grandes se descartan (formateos, refactors masivos)
   MIN_RATE_LIMIT_REMAINING: 400,
   ANALYSES_PER_IP_PER_HOUR: 5,
+  RATE_LIMIT_WINDOW_MS: 60 * 60 * 1000, // ventana del límite por IP
   IGNORED_PATTERNS: [
     /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/,
     /\.min\.(js|css)$/,
@@ -46,14 +47,15 @@ export const config = {
     /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|pdf|zip)$/i,
   ],
   LAYOUT: {
-    CELL: 2,            // lado de la celda por archivo
+    CELL: 16,           // lado de la celda por archivo (incluye su parte de las calles y nombres)
     SLAB_H: 0.3,        // alto de cada plataforma de barrio
     MIN_H: 0.5,         // altura mínima de un edificio
     MAX_H_MIN: 8,       // límites para MAX_H (ver §7.2)
     MAX_H_MAX: 40,
-    FOOTPRINT: 0.6,     // proporción de la celda que ocupa el edificio
-    PADDING_OUTER: 1,   // calle alrededor de cada barrio
-    PADDING_INNER: 0.5, // separación entre elementos
+    FOOTPRINT: 0.5,     // proporción de la celda que ocupa el edificio
+    PADDING_OUTER: [3, 1.5, 1], // borde interior de cada barrio por nivel [raíz, nivel 1, más profundos]
+    PADDING_INNER: [6, 3, 0.8], // separación entre hermanos por nivel del padre: avenidas, calles, pasajes
+    LABEL_STRIP: [0, 7, 6, 5],     // franja para el nombre de cada carpeta, por nivel; baja poco para que las subcarpetas se lean (§10.4)
   },
   FEATURED_REPOS: ['expressjs/express', 'axios/axios', 'pmndrs/zustand', 'vuejs/core'], // verificar que entren en MAX_FILES
 } as const;
@@ -71,8 +73,12 @@ app/
   city/[owner]/[repo]/opengraph-image.tsx
   api/analyze/route.ts                  # POST: análisis con streaming
 components/
-  city/        # CityCanvas, Districts, Buildings, DistrictLabels, Tooltip
-  ui/          # RepoInput, ProgressPanel, BuildingPanel, Legend, ColorModeToggle, ErrorState, Analyzer
+  city/        # CityCanvas, Ground, Districts, DistrictOutlines, Buildings, BuildingOutline, DistrictLabels,
+               # KeyboardMovement, FolderFocus, Tooltip
+  ui/          # RepoInput, Analyzer, CityHeader, ProgressPanel, BuildingPanel (+ PanelRow), Legend (+ LegendSwatch), RaisedFolder,
+               # ColorModeToggle (+ ColorModeOption), ErrorState, FeaturedCities (+ FeaturedCityCard),
+               # SiteHeader (+ NavAnchor), ExampleRepoLink, SectionHeading, Glossary (+ GlossaryItem), SkylineBuilding,
+               # HowItWorks (+ HowStep), ClosingCta, SiteFooter (+ FooterLink)
 lib/
   github/      # client.ts (fetch base a la API de GitHub), parseRepoUrl.ts
   analysis/    # buildHierarchy.ts, metrics.ts, heat.ts, layout.ts, analyze.ts
@@ -80,6 +86,9 @@ lib/
   generated/   # cliente de Prisma generado (en .gitignore)
   validations/ # esquemas Zod: city.ts, api.ts, stream.ts
   config.ts
+  errors.ts    # mensajes de §8.3 por código (los usan la API y el cliente)
+  colors.ts    # colores de la escena (§10.5): heat y lenguaje
+  raise.ts     # animación de la carpeta elevada (§10.7)
 prisma/
   schema.prisma
   migrations/
@@ -93,7 +102,7 @@ service/
   analyze/
     analyze.action.ts        # POST /api/analyze (lo usa Analyzer)
   city/
-    city.query.ts            # findByRepo, listFeatured
+    city.query.ts            # findByRepo, findHeadSha, listFeatured, listAll
     city.action.ts           # upsertCity, touchCheckedAt
   rateLimit/
     rateLimit.query.ts       # countRecent
@@ -102,6 +111,7 @@ store/
   cityStore.ts
 scripts/
   seed-featured.ts
+  relayout.ts                # recalcula el layout de las ciudades guardadas sin usar GitHub
 prisma.config.ts
 ```
 
@@ -247,7 +257,7 @@ Las funciones viven en `service/repo/repo.query.ts`, `service/tree/tree.query.ts
 | 1 | `GET /repos/{owner}/{repo}` | `full_name`, `description`, `stargazers_count`, `default_branch`, `size`. Si `size === 0` → `REPO_EMPTY`. Si el rate limit restante es menor a `MIN_RATE_LIMIT_REMAINING` → `RATE_LIMITED`. |
 | 2 | `GET /repos/{owner}/{repo}/branches/{default_branch}` | `headSha` (`commit.sha`) y SHA del árbol (`commit.commit.tree.sha`). |
 | 3 | `GET /repos/{owner}/{repo}/git/trees/{treeSha}?recursive=1` | Todos los archivos con `path` y `size`. Si `truncated === true` → `REPO_TOO_LARGE`. |
-| 4 | `GET /repos/{owner}/{repo}/commits?sha={branch}&per_page=100&page=N` | Hasta `MAX_COMMITS`. Se descartan merges (`parents.length > 1`). Acá vienen el autor y la fecha. |
+| 4 | `GET /repos/{owner}/{repo}/commits?sha={headSha}&per_page=100&page=N` | Hasta `MAX_COMMITS / COMMITS_PER_PAGE` páginas; después se descartan merges (`parents.length > 1`). Se usa `headSha` y no el nombre de la rama para que commits y árbol salgan del mismo HEAD. Acá vienen el autor y la fecha. |
 | 5 | `GET /repos/{owner}/{repo}/commits/{sha}` (uno por commit) | `files` con `filename`, `status`, `additions`, `deletions`, `previous_filename`. |
 
 Presupuesto: ~3 + 3 + 300 ≈ 306 requests por análisis. Un repo privado responde 404 (el token solo ve repos públicos).
@@ -272,7 +282,9 @@ Presupuesto: ~3 + 3 + 300 ≈ 306 requests por análisis. Un repo privado respon
 `buildHierarchy(files)` arma un árbol `{ name, path, children }` a partir de las rutas. Cada archivo es una hoja con `value = 1`.
 
 ### 7.2 Layout (treemap)
-- `d3.hierarchy(root).sum(d => d.value)` + `d3.treemap().tile(d3.treemapSquarify)` con `paddingOuter(PADDING_OUTER)` y `paddingInner(PADDING_INNER)`.
+- `d3.hierarchy(root).sum(d => d.value)` + `d3.treemap().tile(d3.treemapSquarify)` con calles que dependen del nivel (`PADDING_INNER` y `PADDING_OUTER` son escalas por profundidad; el último valor vale para los niveles más profundos): avenidas anchas entre las carpetas de la raíz, calles adentro y pasajes finos más abajo, para que en repos grandes se distingan los bloques. `PADDING_OUTER` va en tres lados; en el borde de adelante (`paddingBottom`, que queda en +z, mirando a la cámara) cada barrio reserva la franja de `LABEL_STRIP` de su nivel, limitada a 2/5 de su lado corto (`labelStrip()` de `lib/config.ts`, para que en carpetas chicas no deje sin lugar a los edificios), o `PADDING_OUTER` si es mayor, sobre su lado largo para su nombre: al frente si es más ancho que profundo, a la izquierda si no (`labelOnFront(w, d)` de `lib/config.ts`, que usan el layout y la escena). d3 llama a las funciones de padding con las medidas finales del barrio. Las escalas por nivel se leen con `byDepth()` de `lib/config.ts`.
+- Los valores de `LAYOUT` se eligieron midiendo repos reales (hasta ~2.900 archivos: `nestjs/nest`, `vitejs/vite`): con calles anchas y celdas chicas, las calles se comen el espacio y los edificios quedan casi invisibles.
+- El layout se guarda en la base con la ciudad: si cambia `LAYOUT`, las ciudades guardadas conservan el viejo hasta que se vuelven a analizar (`npm run seed` para las destacadas). Para no gastar GitHub en eso, `npm run relayout` (`scripts/relayout.ts`) recalcula el layout de todas las ciudades guardadas a partir de sus rutas y tamaños, conservando las métricas por ruta.
 - Tamaño del mundo proporcional a la cantidad de archivos, para que los edificios tengan un tamaño parecido en cualquier repo: `lado = ceil(sqrt(files)) * CELL`.
 - El treemap devuelve `x0, y0, x1, y1`, que se mapean al plano `x/z` centrado en el origen (`y` es la altura).
 - Barrio: centro, `w`, `d` e `y = level * SLAB_H`.
@@ -298,7 +310,7 @@ No depende de HTTP ni de la base de datos: lo usan tanto `/api/analyze` como `sc
 ## 8. API
 
 ### 8.1 `POST /api/analyze`
-- `runtime = 'nodejs'`, `dynamic = 'force-dynamic'`, `maxDuration = 60`.
+- `maxDuration = 60`. El runtime por defecto ya es Node.js, y con Cache Components (`cacheComponents: true`) no existe `dynamic`: un `POST` siempre corre por request.
 - Body: `{ owner: string, repo: string, force?: boolean }`.
 - Body inválido → JSON 400. Todo lo demás se responde por stream.
 - Respuesta: `Content-Type: application/x-ndjson; charset=utf-8`, `Cache-Control: no-store`. Un evento JSON por línea.
@@ -306,7 +318,7 @@ No depende de HTTP ni de la base de datos: lo usan tanto `/api/analyze` como `sc
 Lógica:
 1. Validar el body con el esquema de `lib/validations/api.ts`.
 2. Abrir el stream (`ReadableStream`; cada evento es `JSON.stringify(evento) + '\n'`).
-3. Si la ciudad existe en la base:
+3. Si la ciudad existe en la base (`findHeadSha`, que lee solo el `headSha` sin traer los edificios):
    - `force` falso → emitir `cached` y cerrar.
    - `force` verdadero → pedir solo repo y rama (requests 1 y 2). Si `headSha` no cambió → actualizar `checkedAt`, emitir `unchanged` y cerrar.
 4. Chequear el límite por IP (IP = primer valor de `x-forwarded-for`, guardada como `sha256(ip + IP_HASH_SALT)`): contar filas de `rate_limits` de esa IP en la última hora. Si se superó → evento `error` con `IP_LIMIT`.
@@ -341,13 +353,18 @@ Lógica:
 ## 9. Páginas y flujos
 
 ### 9.1 Home (`/`)
-- Server component: lee las ciudades con `featured: true` y muestra tarjetas (nombre, estrellas, cantidad de archivos). Para las tarjetas se seleccionan solo las columnas necesarias, sin `districts` ni `buildings`.
+- `SiteHeader`: logo (`public/images/logo.png`, link a `/`) y, desde md, anclas a `#glosario`, `#destacadas` y `#como` (`NavAnchor`).
+- Hero (`#inicio`): retícula `bg-blueprint`, título, bajada, `RepoInput` y "Probá con": un `ExampleRepoLink` por cada repo de `config.FEATURED_REPOS`.
+- Debajo, en orden: `Glossary` (`#glosario`, 4 tarjetas `GlossaryItem` con figuras de `SkylineBuilding`), `FeaturedCities` (`#destacadas`), `HowItWorks` (`#como`, 3 `HowStep`), `ClosingCta` (link a `#inicio`) y `SiteFooter`. Cada sección arranca con `SectionHeading` (rótulo mono numerado + h2).
+- Scroll suave a las anclas con `motion-safe:scroll-smooth` y `data-scroll-behavior="smooth"` en `<html>` (Next no lo aplica al navegar entre rutas).
+- `FeaturedCities` (server component dentro de `<Suspense>`, con `await connection()` para leer la base por request y no en el build): lee las ciudades con `featured: true` y muestra tarjetas (owner/repo, descripción, estrellas, cantidad de archivos). Para las tarjetas se seleccionan solo las columnas necesarias, sin `districts` ni `buildings`.
 - `RepoInput` (cliente): valida con `parseRepoUrl` y navega a `/city/{owner}/{repo}`.
 
 ### 9.2 Ciudad (`/city/[owner]/[repo]`)
-- Server component: busca la ciudad en la base.
-  - **Existe** → renderiza `CityCanvas` con los datos y el botón "Actualizar".
-  - **No existe** → renderiza `Analyzer` (cliente), que llama a `/api/analyze` y construye la ciudad en vivo.
+- Server component dentro de `<Suspense>` (lee `params`): valida `owner`/`repo` (si no son válidos, `ErrorState` con `INVALID_URL`) y busca la ciudad en la base.
+- Renderiza siempre `Analyzer` (cliente) con `initialCity`:
+  - **Existe** → la muestra en `CityCanvas` con el botón "Actualizar".
+  - **No existe** (`null`) → llama a `/api/analyze` y construye la ciudad en vivo. El arranque va en un `setTimeout` para que el doble montaje de StrictMode no dispare dos análisis.
 - `generateMetadata`: título, descripción e imagen OG.
 
 ### 9.3 Flujo: ciudad nueva (streaming)
@@ -370,7 +387,8 @@ Lógica:
 ### 10.1 Base
 - `<Canvas dpr={[1, 2]}>` con fondo oscuro y `fog` para dar profundidad.
 - Cámara en perspectiva con posición inicial calculada según `world` (vista diagonal de toda la ciudad).
-- `MapControls` de drei: arrastrar para desplazarse, rotar con botón derecho y zoom con la rueda. Límites de zoom y de ángulo polar para no meterse bajo el piso.
+- `MapControls` de drei: arrastrar para desplazarse, rotar manteniendo el botón derecho (`rotateSpeed = 0.5`, más suave que el default) y zoom con la rueda.
+- Teclado (`KeyboardMovement`): WASD mueve cámara y objetivo sobre el plano, hacia donde mira la cámara, con velocidad proporcional a la distancia a la ciudad. Usa `event.code` (tecla física) y suelta todas las teclas si la ventana pierde el foco. La leyenda lo indica en desktop. Límites de zoom y de ángulo polar para no meterse bajo el piso.
 - Luces: `ambientLight` + `directionalLight`. Sin sombras en v1 (performance).
 
 ### 10.2 Barrios
@@ -381,20 +399,38 @@ Un `InstancedMesh` de cajas (una instancia por barrio), con alto `SLAB_H` y colo
 - Matriz de cada instancia: posición `(x, y, z)`, escala `(w, h, w)`.
 - Color con `setColorAt` según el modo activo; `instanceColor.needsUpdate = true` al cambiar.
 - **Animación de crecimiento:** al recibir el layout, la escala en Y va de 0 a `h` en ~800 ms con easing. Las matrices se actualizan en `useFrame` solo mientras dura la animación.
-- **Interacción:** `onPointerMove`, `onPointerOut` y `onClick` del `InstancedMesh` devuelven `instanceId`, que es el índice en `buildings`. Hover → tooltip con el nombre; click → `selectedIndex` en el store. El seleccionado se resalta con un color más claro.
+- **Interacción:** `onPointerMove`, `onPointerOut` y `onClick` del `InstancedMesh` devuelven `instanceId`, que es el índice en `buildings`. Hover → tooltip con el nombre, el edificio se aclara y aparece un contorno gris (`BuildingOutline target="hoveredIndex"`). Click → `selectedIndex` en el store; el seleccionado se aclara un poco más y lleva un contorno claro fijo (`BuildingOutline target="selectedIndex"`). El aclarado es en luminosidad (`offsetHSL`), no mezclando con blanco, para que el edificio conserve su color de calor o lenguaje. Hover y contornos se aplican suscribiéndose al store por fuera de React (`useCityStore.subscribe`), sin re-renderizar la escena.
 
-### 10.4 Etiquetas
-Solo para barrios de nivel 1 (carpetas de la raíz), con `Text` de drei sobre la plataforma. Nunca etiquetas por edificio.
+### 10.4 Etiquetas, recuadros y piso
+- **Piso (`Ground`):** una base apenas más clara que el fondo, debajo de toda la ciudad, que sobresale un margen (4% del mundo, mínimo 4) y tiene su contorno. Enmarca el plano.
+- **Recuadros (`DistrictOutlines`):** el borde superior de cada barrio dibujado con líneas, en dos `LineSegments` (uno por intensidad, no uno por barrio). Raíz y carpetas de la raíz en `#64748b`; subcarpetas en `#475569`, más sutil, para que se lea la jerarquía.
+- **Nombres (`DistrictLabels`):** todas las carpetas (no la raíz), con `Text` de drei acostado en la franja `LABEL_STRIP` que el layout les reserva sobre el lado largo de su recuadro. La franja baja poco entre niveles: la jerarquía la marca el color del texto, no un tamaño diminuto.
+  - Se dibujan encima de todo (`depthTest` apagado y `renderOrder` 1), como las etiquetas de un mapa: ni los edificios ni las subcarpetas los tapan.
+  - Van sobre el lado largo, en la franja que reservó el layout: al frente se leen de izquierda a derecha; al costado, de adelante hacia atrás (como el lomo de un libro). Así entran los nombres de carpetas angostas.
+  - Cuando troika termina de armar el texto (`onSync`), se mide su caja real (`textRenderInfo.blockBounds`) y se escala para que entre exacto en el largo y el alto de su franja. No depende de estimar el ancho de los caracteres, así que nunca desborda ni pisa otro nombre.
+  - Solo si no entraría ni a 1,2 de tamaño se corta con "…" (el texto ocupa el 65% del alto de la franja).
+  - Nivel 1 en `#e8ecf1`, más profundos en `#aab3bf` (contraste mayor a 4,5:1 sobre las plataformas).
+- Nunca etiquetas por edificio.
 
 ### 10.5 Colores
 - **Calor:** `heat = 0` → `#64748b`; de 0 a 1, gradiente `#facc15` → `#f97316` → `#dc2626`.
 - **Lenguaje:** mapa de extensión a color (ts, tsx, js, jsx, json, css, md, py, go, rs, etc.); el resto en gris. La leyenda muestra las 8 extensiones más frecuentes del repo.
+- **Leyenda (`Legend`):** pie de ancho completo que replica el header (borde superior, fondo `dominant` translúcido). Tres zonas: selector Calor/Lenguaje con íconos, la leyenda del modo activo con su rótulo y, en desktop, los controles de la cámara con las teclas en chips `<kbd>`. En mobile se apila y oculta los controles.
 
 ### 10.6 Performance
 - Un draw call para edificios y uno para barrios.
 - El hover no re-renderiza la escena: se guarda en el store y solo el tooltip se suscribe a ese valor.
 - Dentro de `useFrame` el estado se lee con `useCityStore.getState()`, sin suscribirse.
 - Objetivo: ~60 fps con 5.000 edificios.
+
+### 10.7 Carpeta elevada
+- Click en una carpeta (en su plataforma o su franja de nombre) → `raisedPath` en el store: la carpeta, con sus subcarpetas, edificios, recuadros y nombres, sube `RAISE_H` (8) en 600 ms con ease-out, y la cámara viaja a encuadrarla (mismo ángulo, distancia 1,5 × su lado más largo, nunca menos de 0,4 × el lado del mundo para no pegarse a las carpetas chicas). Click en la misma carpeta, en la raíz, en el piso, en el vacío o en un edificio fuera de ella la baja (el edificio igual se selecciona), y también `Esc`; click en otra cambia cuál está elevada. Un arrastre no cuenta como click.
+- El primer impacto del raycast es la plataforma de más arriba, así que se eleva la carpeta más profunda bajo el puntero. Los edificios frenan la propagación: clickearlos sigue seleccionándolos.
+- La animación vive fuera de React (`lib/raise.ts`): `FolderFocus` la avanza en `useFrame` y `Districts`, `Buildings`, `BuildingOutline`, `DistrictOutlines` y `DistrictLabels` reescriben posiciones solo cuando cambia su contador `frame`. `liftOf(path)` da la altura extra de cada cosa. Con `prefers-reduced-motion` el cambio es instantáneo.
+- Hover sobre una carpeta (no la raíz) → `hoveredPath`: su plataforma se pinta `#2a4670`. Con una carpeta elevada, las plataformas y edificios fuera de ella bajan su brillo al 35% (`DIM`) para destacarla.
+- R3F 9 crea un `THREE.Clock` interno, deprecado desde three r183: `CityCanvas` calla solo ese aviso con `setConsoleFunction` de three.
+- **Lista de carpetas (`FolderList`):** panel arriba a la izquierda con todas las carpetas (sin la raíz) en orden de árbol, sangría por nivel y cantidad de archivos (contando subcarpetas). Tocar una hace lo mismo que el click en la ciudad (eleva y la cámara viaja); tocar la elevada la baja. El hover pinta su plataforma (`hoveredPath`). Tiene filtro por ruta (con filtro muestra la ruta completa sin sangría). Se pliega con su botón: abierta por defecto en desktop, cerrada en mobile, donde se cierra sola al elegir.
+- UI: `RaisedFolder`, chip flotante arriba de la leyenda, muestra la ruta elevada y un botón "Bajar" (con `Esc` en desktop); sin ninguna elevada, en mobile avisa "Tocá una carpeta para elevarla". En desktop los controles de la leyenda incluyen elevar y bajar.
 
 ## 11. Estado cliente (`store/cityStore.ts`, Zustand)
 ```ts
@@ -404,9 +440,12 @@ Solo para barrios de nivel 1 (carpetas de la raíz), con `Text` de drei sobre la
   status: 'idle' | 'analyzing' | 'ready' | 'error';
   progress: { stage: string; done?: number; total?: number } | null;
   error: { code: ErrorCode; message: string; resetAt?: string } | null;
+  notice: string | null;                // aviso pasajero ("La ciudad ya está al día")
   colorMode: 'heat' | 'language';
   hoveredIndex: number | null;
   selectedIndex: number | null;
+  raisedPath: string | null;            // carpeta elevada (§10.7)
+  hoveredPath: string | null;           // carpeta bajo el puntero (§10.7)
 }
 ```
 Cada componente se suscribe con selectores puntuales (`useCityStore(s => s.hoveredIndex)`), nunca al store entero.
@@ -414,7 +453,7 @@ Cada componente se suscribe con selectores puntuales (`useCityStore(s => s.hover
 `BuildingPanel` muestra: ruta, tamaño formateado, commits, líneas cambiadas, autores principales, último cambio y link a `https://github.com/{fullName}/blob/{defaultBranch}/{path}`.
 
 ## 12. Ciudades destacadas
-`scripts/seed-featured.ts` se corre localmente con tsx y las variables de `.env.local`: ejecuta `analyze()` para cada repo de `FEATURED_REPOS` y hace upsert con `featured: true`. Volver a correrlo actualiza las ciudades.
+`scripts/seed-featured.ts` se corre localmente con `npm run seed` (tsx con las variables de `.env.local`): ejecuta `analyze()` para cada repo de `FEATURED_REPOS` y hace upsert con `featured: true`. Volver a correrlo actualiza las ciudades.
 
 ## 13. Seguridad y límites
 - `GITHUB_TOKEN` solo en el servidor; token fine-grained de solo lectura sobre repos públicos.
