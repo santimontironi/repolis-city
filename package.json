@@ -9,28 +9,39 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "prepare": "husky",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "seed": "tsx --env-file=.env.local scripts/seed-featured.ts",
+    "relayout": "tsx --env-file=.env.local scripts/relayout.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "bootstrap-icons": "^1.13.2",
+    "d3-hierarchy": "^3.1.3",
     "next": "16.5.1",
+    "p-limit": "^7.3.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "zod": "^4.6.7"
+    "three": "^0.187.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/d3-hierarchy": "^3.1.7",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
     "dotenv": "^18.0.10",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "husky": "^9.1.7",
     "prisma": "^7.10.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

@@ -2,7 +2,6 @@
 
 import { useState, type SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
-import CropMark from "@/components/ui/CropMark";
 import { parseRepoUrl } from "@/lib/github/parseRepoUrl";
 
 export default function RepoInput() {
@@ -20,53 +19,43 @@ export default function RepoInput() {
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      noValidate
-      className="relative flex w-full max-w-2xl flex-col gap-2.5 border border-line bg-structural/70 p-4 transition-colors duration-150 focus-within:border-muted motion-reduce:transition-none md:p-5"
-    >
-      <CropMark position="-top-px -left-px border-t border-l" />
-      <CropMark position="-top-px -right-px border-t border-r" />
-      <CropMark position="-bottom-px -left-px border-b border-l" />
-      <CropMark position="-bottom-px -right-px border-b border-r" />
-      <label htmlFor="repo-url" className="text-sm font-medium text-ink">
+    <form onSubmit={handleSubmit} noValidate className="flex w-full max-w-2xl flex-col gap-4">
+      <label htmlFor="repo-url" className="sr-only">
         URL del repositorio
       </label>
-      <div className="flex flex-col gap-3 md:flex-row">
-        <div className="relative min-w-0 flex-1">
-          <i
-            className="bi bi-github pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-muted"
-            aria-hidden="true"
-          />
-          <input
-            id="repo-url"
-            name="repo-url"
-            type="text"
-            inputMode="url"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="github.com/vercel/next.js"
-            aria-describedby="repo-url-hint"
-            aria-invalid={invalid}
-            onChange={() => setInvalid(false)}
-            className="h-12 w-full rounded-md border border-line bg-dominant pr-4 pl-11 font-mono text-base text-ink transition-colors duration-150 placeholder:text-muted hover:border-muted focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 aria-invalid:border-red-500 motion-reduce:transition-none"
-          />
-        </div>
+      <div className="flex flex-col gap-2 rounded-xl border border-line-strong bg-field p-2 shadow-glow transition-colors duration-150 focus-within:border-accent has-aria-invalid:border-red-500 motion-reduce:transition-none md:flex-row">
+        <input
+          id="repo-url"
+          name="repo-url"
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="github.com/vercel/next.js"
+          aria-describedby="repo-url-hint"
+          aria-invalid={invalid}
+          onChange={() => setInvalid(false)}
+          className="h-13 min-w-0 flex-1 rounded-lg bg-dominant px-4.5 font-mono text-base text-ink placeholder:text-muted focus:outline-none"
+        />
         <button
           type="submit"
-          className="h-12 shrink-0 cursor-pointer rounded-md bg-accent px-6 font-medium text-dominant transition-colors duration-150 hover:bg-accent/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
+          className="flex h-13 shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-lg bg-accent px-6 font-semibold text-dominant transition-colors duration-150 hover:bg-accent/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none"
         >
           Construir ciudad
+          <i className="bi bi-arrow-right" aria-hidden="true" />
         </button>
       </div>
       {invalid ? (
-        <p id="repo-url-hint" role="alert" className="text-sm text-red-400">
+        <p id="repo-url-hint" role="alert" className="flex items-center justify-center gap-2 text-base text-red-400">
+          <i className="bi bi-exclamation-circle" aria-hidden="true" />
           Eso no parece un repositorio de GitHub.
         </p>
       ) : (
-        <p id="repo-url-hint" className="text-sm text-muted">
-          Solo repos públicos. También vale{" "}
-          <span className="font-mono text-ink">owner/repo</span>.
+        <p id="repo-url-hint" className="flex flex-wrap items-center justify-center gap-x-2 text-base text-ink">
+          <i className="bi bi-info-circle" aria-hidden="true" />
+          <span>
+            Solo repos públicos. También vale <span className="font-mono">owner/repo</span>.
+          </span>
         </p>
       )}
     </form>

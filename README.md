@@ -1,6 +1,8 @@
-# Repolis
+<p align="center">
+  <img src="public/images/logo.png" alt="Repolis" width="420">
+</p>
 
-> 🚧 **Proyecto en desarrollo.** Todavía no hay una versión funcional; el diseño está cerrado y la implementación avanza por tareas.
+# Repolis
 
 Repolis convierte cualquier repositorio público de GitHub en una **ciudad 3D navegable**. Pegás la URL de un repo y lo recorrés como si fuera una ciudad:
 
@@ -16,6 +18,19 @@ Sirve para entender de un vistazo un codebase ajeno: qué partes son grandes, c�
 
 ---
 
+## Qué se puede hacer
+
+- **Construir una ciudad en vivo:** pegás la URL (o `owner/repo`) y la ciudad aparece en gris apenas llega el árbol de archivos; después se va coloreando a medida que se leen los commits.
+- **Abrir ciudades destacadas al instante:** la home muestra repos ya analizados que se cargan desde la base, sin esperar a GitHub.
+- **Recorrerla:** `W` `A` `S` `D` para moverse, clic derecho para girar y rueda para el zoom.
+- **Elevar una carpeta:** clic en un barrio (o en el listado de carpetas) para levantarlo y encuadrarlo; `Esc` lo baja.
+- **Inspeccionar un archivo:** al seleccionar un edificio se ven su tamaño, sus commits recientes, las líneas cambiadas, los autores principales, el último cambio y un link al archivo en GitHub.
+- **Cambiar el modo de color:** *Calor* (frecuencia de cambios) o *Lenguaje* (extensión del archivo).
+- **Actualizar:** vuelve a analizar el repo; si no cambió desde la última vez, avisa que ya está al día.
+- **Compartir:** cada ciudad tiene su imagen de vista previa (Open Graph) con el plano del repo.
+
+---
+
 ## Cómo se desarrolla
 
 El proyecto se construye con **Spec-Driven Development** usando **Claude Code**: primero se escribe la especificación y después el código la sigue, tarea por tarea.
@@ -24,7 +39,6 @@ El proyecto se construye con **Spec-Driven Development** usando **Claude Code**:
 |---|---|
 | [`.claude/context.md`](.claude/context.md) | Lo teórico: problema, solución, alcance y glosario |
 | [`.claude/spec.md`](.claude/spec.md) | Lo técnico: stack, modelo de datos, API, flujos y escena 3D |
-| [`.claude/plan.md`](.claude/plan.md) | Tareas en orden, con su estado |
 | [`.claude/rules.md`](.claude/rules.md) | Reglas de código y de UI |
 | **Subagentes** ([`.claude/agents/`](.claude/agents/)) | `frontend` diseña y construye la UI; `spec-reviewer` controla que el código cumpla la spec |
 | **Skills** | Guías especializadas que usan los agentes, por ejemplo `ui-ux-pro-max` para las decisiones de diseño |
@@ -255,11 +269,45 @@ No es una repetición: cada control responde una pregunta distinta.
 
 ## Desarrollo local
 
-Requiere Node.js y un archivo `.env.local` con las variables de [`spec.md` §2](.claude/spec.md) (`GITHUB_TOKEN`, `DATABASE_URL`, `IP_HASH_SALT`, `NEXT_PUBLIC_SITE_URL`).
+Requiere Node.js 22, un Postgres y un archivo `.env.local` con las variables de [`spec.md` §2](.claude/spec.md):
+
+| Variable | Para qué |
+|---|---|
+| `GITHUB_TOKEN` | Token fine-grained de GitHub, solo lectura de repos públicos |
+| `DATABASE_URL` | Connection string de Postgres |
+| `IP_HASH_SALT` | Salt para hashear las IPs del límite por hora |
+| `NEXT_PUBLIC_SITE_URL` | URL pública del sitio (metadata e imágenes OG) |
 
 ```bash
-npm install
+npm install                                        # también genera el cliente de Prisma
+npx prisma migrate dev                             # crea las tablas
+npm run seed                                       # analiza y guarda las ciudades destacadas
 npm run dev
 ```
 
 Abrí [http://localhost:3000](http://localhost:3000).
+
+### Scripts
+
+| Script | Qué hace |
+|---|---|
+| `npm run dev` | Servidor de desarrollo |
+| `npm run build` / `npm start` | Build y servidor de producción |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `next typegen` + `tsc --noEmit` |
+| `npm run seed` | Analiza los repos de `FEATURED_REPOS` (`lib/config.ts`) y los guarda como destacados. Volver a correrlo los actualiza |
+| `npm run relayout` | Recalcula el layout de las ciudades guardadas cuando cambia `config.LAYOUT`, sin volver a llamar a GitHub |
+
+Los repos destacados se definen en un solo lugar, `FEATURED_REPOS` en `lib/config.ts`: de ahí salen el seed y los chips de "Probá con" de la home.
+
+Lint y typecheck corren en CI (GitHub Actions) y en un hook `pre-push` de husky.
+
+---
+
+## Deploy
+
+Pensado para Vercel con la base en Neon ([`spec.md` §15](.claude/spec.md)):
+
+1. Cargar las variables de entorno en Vercel.
+2. Correr `npx prisma migrate deploy` contra la base de producción **antes** del deploy (nunca dentro del build).
+3. Después del primer deploy, correr `npm run seed` con `DATABASE_URL` apuntando a producción. Sin este paso la home no muestra ciudades destacadas, y los chips de "Probá con" analizan el repo en el momento en lugar de abrirlo al instante.

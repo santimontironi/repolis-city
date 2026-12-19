@@ -16,6 +16,8 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
+  // Base para las URLs absolutas de las imágenes OG.
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: "Repolis",
   description:
     "Convertí cualquier repositorio público de GitHub en una ciudad 3D navegable.",
@@ -25,7 +27,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="es"
-      className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}
+      // Next.js usa el atributo para no animar el scroll al navegar entre rutas; el suave queda solo para las anclas.
+      data-scroll-behavior="smooth"
+      className={`${plexSans.variable} ${plexMono.variable} h-full antialiased motion-safe:scroll-smooth`}
     >
       <body className="flex min-h-full flex-col bg-dominant font-sans text-ink">
         {children}
