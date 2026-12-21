@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import ColorModeToggle from "@/components/ui/ColorModeToggle";
-import ControlHint from "@/components/ui/ControlHint";
+import ControlHint, { Key } from "@/components/ui/ControlHint";
 import LegendSwatch from "@/components/ui/LegendSwatch";
 import { HEAT_NONE, languageColor } from "@/lib/colors";
 import { useCityStore } from "@/store/cityStore";
@@ -63,11 +63,24 @@ export default function Legend() {
       <div className="flex shrink-0 flex-col gap-1.5 border-l border-line pl-6 max-md:hidden">
         <SectionLabel>Controles</SectionLabel>
         <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-muted">
-          <ControlHint keys={["W", "A", "S", "D"]} action="Mover" />
-          <ControlHint keys={["Clic der."]} action="Girar" />
-          <ControlHint keys={["Rueda"]} action="Zoom" />
-          <ControlHint keys={["Clic"]} action="Elevar carpeta" />
-          <ControlHint keys={["Esc"]} action="Bajar" />
+          <ControlHint action="Mover">
+            <Key>W</Key>
+            <Key>A</Key>
+            <Key>S</Key>
+            <Key>D</Key>
+          </ControlHint>
+          <ControlHint action="Girar">
+            <Key>Clic der.</Key>
+          </ControlHint>
+          <ControlHint action="Zoom">
+            <Key>Rueda</Key>
+          </ControlHint>
+          <ControlHint action="Elevar carpeta">
+            <Key>Clic</Key>
+          </ControlHint>
+          <ControlHint action="Bajar">
+            <Key>Esc</Key>
+          </ControlHint>
         </ul>
       </div>
     </footer>

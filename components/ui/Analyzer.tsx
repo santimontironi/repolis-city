@@ -11,6 +11,8 @@ import FolderList from "@/components/ui/FolderList";
 import Legend from "@/components/ui/Legend";
 import ProgressPanel from "@/components/ui/ProgressPanel";
 import RaisedFolder from "@/components/ui/RaisedFolder";
+import { errorMessage } from "@/lib/errors";
+import { rememberCity } from "@/lib/recentCities";
 import type { City } from "@/lib/validations/city";
 import type { StreamEvent } from "@/lib/validations/stream";
 import { analyzeRepo } from "@/service/analyze/analyze.action";
@@ -72,9 +74,9 @@ export default function Analyzer({ owner, repo, initialCity }: AnalyzerProps) {
       const controller = new AbortController();
       controllerRef.current = controller;
       useCityStore.setState({ status: "analyzing", error: null, notice: null, progress: null });
-      analyzeRepo({ owner, repo, force }, handleEvent, controller.signal).catch((cause: unknown) => {
+      analyzeRepo({ owner, repo, force }, handleEvent, controller.signal).catch(() => {
         if (controller.signal.aborted) return;
-        handleEvent({ type: "error", code: "INTERNAL", message: cause instanceof Error ? cause.message : "Algo salió mal de nuestro lado." });
+        handleEvent({ type: "error", code: "INTERNAL", message: errorMessage("INTERNAL") });
       });
     },
     [owner, repo, handleEvent],
@@ -90,6 +92,12 @@ export default function Analyzer({ owner, repo, initialCity }: AnalyzerProps) {
       controllerRef.current?.abort();
     };
   }, [initialCity, run]);
+
+  // Solo se recuerda una ciudad que llegó a verse (no un repo inexistente o con error).
+  const readyName = useCityStore((s) => (s.status === "ready" ? s.city?.fullName : undefined));
+  useEffect(() => {
+    if (readyName) rememberCity(readyName);
+  }, [readyName]);
 
   const notice = useCityStore((s) => s.notice);
   useEffect(() => {

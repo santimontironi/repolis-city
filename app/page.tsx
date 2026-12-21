@@ -4,6 +4,7 @@ import ExampleRepoLink from "@/components/ui/ExampleRepoLink";
 import FeaturedCities from "@/components/ui/FeaturedCities";
 import Glossary from "@/components/ui/Glossary";
 import HowItWorks from "@/components/ui/HowItWorks";
+import RecentCities from "@/components/ui/RecentCities";
 import RepoInput from "@/components/ui/RepoInput";
 import SiteFooter from "@/components/ui/SiteFooter";
 import SiteHeader from "@/components/ui/SiteHeader";
@@ -47,6 +48,8 @@ export default function Home() {
                 ))}
               </ul>
             </div>
+
+            <RecentCities />
           </div>
         </section>
 

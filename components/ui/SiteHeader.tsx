@@ -4,7 +4,7 @@ import NavAnchor from "@/components/ui/NavAnchor";
 
 export default function SiteHeader() {
   return (
-    <header className="border-b border-grid">
+    <header className="border-b border-line">
       <nav
         aria-label="Principal"
         className="mx-auto flex w-full max-w-6xl items-center justify-between gap-6 px-5 py-4 md:px-8 md:py-3"

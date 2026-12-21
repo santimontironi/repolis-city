@@ -12,11 +12,15 @@ function byTree(a: string, b: string) {
   return as.length - bs.length;
 }
 
+// Archivos que muestra la búsqueda: más que esto no se recorre a ojo.
+const MAX_FILES = 50;
+
 // Atajos a cada carpeta del repo: tocar una la eleva y la cámara viaja hasta ella (§10.7), sin navegar la ciudad.
 export default function FolderList() {
   const districts = useCityStore((s) => s.city?.districts);
   const buildings = useCityStore((s) => s.city?.buildings);
   const raisedPath = useCityStore((s) => s.raisedPath);
+  const selectedIndex = useCityStore((s) => s.selectedIndex);
   const [query, setQuery] = useState("");
   // null: según el ancho (abierta en desktop, cerrada en mobile); después, lo que elija la persona.
   const [open, setOpen] = useState<boolean | null>(null);
@@ -37,10 +41,14 @@ export default function FolderList() {
       .map((d) => ({ path: d.path, name: d.name, level: d.level, files: files.get(d.path) ?? 0 }));
   }, [districts, buildings]);
 
-  if (!districts || folders.length === 0) return null;
+  if (!districts || !buildings || folders.length === 0) return null;
 
   const filter = query.trim().toLowerCase();
   const shown = filter ? folders.filter((f) => f.path.toLowerCase().includes(filter)) : folders;
+  // Los archivos solo aparecen al buscar: sin filtro serían miles. El índice es el del edificio en la escena.
+  const files = filter
+    ? buildings.flatMap((b, index) => (b.path.toLowerCase().includes(filter) ? [{ path: b.path, index }] : []))
+    : [];
 
   const isDesktop = () => window.matchMedia("(min-width: 48rem)").matches;
 
@@ -51,6 +59,13 @@ export default function FolderList() {
   // En mobile la lista tapa la ciudad: se cierra al elegir, para ver cómo sube la carpeta.
   function pick(path: string | null) {
     useCityStore.setState({ raisedPath: path });
+    if (!isDesktop()) setOpen(false);
+  }
+
+  // Elevar la carpeta del archivo lleva la cámara hasta él; los de la raíz solo se seleccionan.
+  function pickFile(path: string, index: number) {
+    const folder = path.split("/").slice(0, -1).join("/");
+    useCityStore.setState({ raisedPath: folder || null, selectedIndex: index });
     if (!isDesktop()) setOpen(false);
   }
 
@@ -76,19 +91,19 @@ export default function FolderList() {
 
       <nav
         id="folder-list"
-        aria-label="Carpetas del repo"
+        aria-label="Carpetas y archivos del repo"
         className={`mt-2 min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-dominant/85 backdrop-blur-md ${
           open === null ? "flex max-md:hidden" : open ? "flex" : "hidden"
         }`}
       >
         <label className="flex items-center gap-2 border-b border-line px-3">
           <i className="bi bi-search text-sm text-muted" aria-hidden="true" />
-          <span className="sr-only">Filtrar carpetas</span>
+          <span className="sr-only">Buscar carpeta o archivo</span>
           <input
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filtrar carpetas"
+            placeholder="Buscar carpeta o archivo"
             className="min-h-11 w-full bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
           />
         </label>
@@ -119,7 +134,26 @@ export default function FolderList() {
               </li>
             );
           })}
-          {shown.length === 0 && <li className="px-2 py-3 text-sm text-muted">Ninguna carpeta coincide.</li>}
+          {files.slice(0, MAX_FILES).map((file) => (
+            <li key={file.path}>
+              <button
+                type="button"
+                aria-current={file.index === selectedIndex || undefined}
+                title={file.path}
+                onClick={() => pickFile(file.path, file.index)}
+                className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-muted transition-colors duration-150 hover:bg-structural hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-current:bg-accent/15 aria-current:text-ink motion-reduce:transition-none"
+              >
+                <i className="bi bi-file-earmark shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
+              </button>
+            </li>
+          ))}
+          {files.length > MAX_FILES && (
+            <li className="px-2 py-2 text-xs text-muted">
+              Y {(files.length - MAX_FILES).toLocaleString("es-AR")} archivos más: afiná la búsqueda.
+            </li>
+          )}
+          {shown.length === 0 && files.length === 0 && <li className="px-2 py-3 text-sm text-muted">Nada coincide.</li>}
         </ul>
       </nav>
     </div>

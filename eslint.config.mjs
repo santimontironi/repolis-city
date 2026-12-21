@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "lib/generated/**",
+    // Archivos de runtime de una herramienta externa, ignorados por git.
+    ".github/modernize/**",
   ]),
 ]);
 
