@@ -16,8 +16,6 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  // Base para las URLs absolutas de las imágenes OG.
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: "Repolis",
   description:
     "Convertí cualquier repositorio público de GitHub en una ciudad 3D navegable.",

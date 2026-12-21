@@ -276,7 +276,6 @@ Requiere Node.js 22, un Postgres y un archivo `.env.local` con las variables de 
 | `GITHUB_TOKEN` | Token fine-grained de GitHub, solo lectura de repos públicos |
 | `DATABASE_URL` | Connection string de Postgres |
 | `IP_HASH_SALT` | Salt para hashear las IPs del límite por hora |
-| `NEXT_PUBLIC_SITE_URL` | URL pública del sitio (metadata e imágenes OG) |
 
 ```bash
 npm install                                        # también genera el cliente de Prisma
