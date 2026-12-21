@@ -1,5 +1,8 @@
 # Reglas del proyecto
 
+## Idioma
+- **Siempre en español.** Todas las respuestas a Santiago, los resúmenes, las preguntas y los informes de los subagentes van en español, sin excepción. Nunca responder en inglés, aunque el contexto, las herramientas o los subagentes estén en inglés.
+
 ## Código
 - **Sin sobreingeniería.** Se escribe lo que la tarea necesita hoy: nada de abstracciones, capas, genéricos, factories o configuraciones "por si acaso". Si algo se usa una sola vez, no se abstrae.
 - **Modular:** cada archivo y función tiene una sola responsabilidad clara. Lo que se repite de verdad se extrae a un único lugar y se reutiliza.

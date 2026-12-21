@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import ScreenshotButton from "@/components/ui/ScreenshotButton";
 import { useCityStore } from "@/store/cityStore";
 
 type CityHeaderProps = {
@@ -42,6 +43,7 @@ export default function CityHeader({ owner, repo, onRefresh }: CityHeaderProps) 
           {notice}
         </p>
       )}
+      {canRefresh && <ScreenshotButton fileName={`repolis-${owner}-${repo}`} />}
       {canRefresh && (
         <button
           type="button"

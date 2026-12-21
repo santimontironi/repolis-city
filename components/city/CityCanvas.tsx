@@ -34,6 +34,8 @@ export default function CityCanvas() {
   return (
     <Canvas
       dpr={[1, 2]}
+      // Conserva el último frame para que la captura (ScreenshotButton) no salga en negro.
+      gl={{ preserveDrawingBuffer: true }}
       camera={{ position: [size * 0.6, size * 0.55, size * 0.6], fov: 45, near: 0.1, far: size * 10 }}
       className="touch-none"
       // Click en el vacío (fuera de la ciudad): baja la carpeta elevada.

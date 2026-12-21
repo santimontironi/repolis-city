@@ -75,7 +75,8 @@ app/
 components/
   city/        # CityCanvas, Ground, Districts, DistrictOutlines, Buildings, BuildingOutline, DistrictLabels,
                # KeyboardMovement, FolderFocus, Tooltip
-  ui/          # RepoInput, Analyzer, CityHeader, ProgressPanel, BuildingPanel (+ PanelRow), Legend (+ LegendSwatch), RaisedFolder,
+  ui/          # RepoInput, RecentCities, Analyzer, CityHeader (+ ScreenshotButton), ProgressPanel, BuildingPanel (+ PanelRow),
+               # Legend (+ LegendSwatch, ControlHint + Key), RaisedFolder, FolderList,
                # ColorModeToggle (+ ColorModeOption), ErrorState, FeaturedCities (+ FeaturedCityCard),
                # SiteHeader (+ NavAnchor), ExampleRepoLink, SectionHeading, Glossary (+ GlossaryItem), SkylineBuilding,
                # HowItWorks (+ HowStep), ClosingCta, SiteFooter (+ FooterLink)
@@ -89,6 +90,7 @@ lib/
   errors.ts    # mensajes de §8.3 por código (los usan la API y el cliente)
   colors.ts    # colores de la escena (§10.5): heat y lenguaje
   raise.ts     # animación de la carpeta elevada (§10.7)
+  recentCities.ts # ciudades visitadas en localStorage (§9.1)
 prisma/
   schema.prisma
   migrations/
@@ -359,6 +361,7 @@ Lógica:
 - Scroll suave a las anclas con `motion-safe:scroll-smooth` y `data-scroll-behavior="smooth"` en `<html>` (Next no lo aplica al navegar entre rutas).
 - `FeaturedCities` (server component dentro de `<Suspense>`, con `await connection()` para leer la base por request y no en el build): lee las ciudades con `featured: true` y muestra tarjetas (owner/repo, descripción, estrellas, cantidad de archivos). Para las tarjetas se seleccionan solo las columnas necesarias, sin `districts` ni `buildings`.
 - `RepoInput` (cliente): valida con `parseRepoUrl` y navega a `/city/{owner}/{repo}`.
+- `RecentCities` (cliente): debajo de "Probá con", "Visitaste hace poco" con un `ExampleRepoLink` por cada una de las últimas 5 ciudades abiertas en este navegador. Se guardan en `localStorage` (`repolis:recent`, array de `fullName`) cuando una ciudad llega a `status: "ready"`; al leerlas se descarta lo que no pase `parseRepoUrl`. Se lee con `useSyncExternalStore` (en el servidor no hay ninguna, así que no se renderiza) y escucha el evento `storage` para otras pestañas. Sin recientes, no se muestra.
 
 ### 9.2 Ciudad (`/city/[owner]/[repo]`)
 - Server component dentro de `<Suspense>` (lee `params`): valida `owner`/`repo` (si no son válidos, `ErrorState` con `INVALID_URL`) y busca la ciudad en la base.
@@ -366,6 +369,7 @@ Lógica:
   - **Existe** → la muestra en `CityCanvas` con el botón "Actualizar".
   - **No existe** (`null`) → llama a `/api/analyze` y construye la ciudad en vivo. El arranque va en un `setTimeout` para que el doble montaje de StrictMode no dispare dos análisis.
 - `generateMetadata`: título, descripción e imagen OG.
+- **Captura (`ScreenshotButton`):** en el `CityHeader`, junto a "Actualizar" (cuando `status` es `ready`), un botón con ícono de cámara descarga la vista actual como `repolis-{owner}-{repo}.png` (`canvas.toDataURL`). Para eso el `<Canvas>` usa `gl={{ preserveDrawingBuffer: true }}`.
 
 ### 9.3 Flujo: ciudad nueva (streaming)
 1. `Analyzer` llama a `service/analyze/analyze.action.ts`, que hace `POST /api/analyze` y lee el body con `response.body.getReader()` + `TextDecoder`, separa por `\n` y valida cada evento con Zod.
@@ -429,7 +433,7 @@ Un `InstancedMesh` de cajas (una instancia por barrio), con alto `SLAB_H` y colo
 - La animación vive fuera de React (`lib/raise.ts`): `FolderFocus` la avanza en `useFrame` y `Districts`, `Buildings`, `BuildingOutline`, `DistrictOutlines` y `DistrictLabels` reescriben posiciones solo cuando cambia su contador `frame`. `liftOf(path)` da la altura extra de cada cosa. Con `prefers-reduced-motion` el cambio es instantáneo.
 - Hover sobre una carpeta (no la raíz) → `hoveredPath`: su plataforma se pinta `#2a4670`. Con una carpeta elevada, las plataformas y edificios fuera de ella bajan su brillo al 35% (`DIM`) para destacarla.
 - R3F 9 crea un `THREE.Clock` interno, deprecado desde three r183: `CityCanvas` calla solo ese aviso con `setConsoleFunction` de three.
-- **Lista de carpetas (`FolderList`):** panel arriba a la izquierda con todas las carpetas (sin la raíz) en orden de árbol, sangría por nivel y cantidad de archivos (contando subcarpetas). Tocar una hace lo mismo que el click en la ciudad (eleva y la cámara viaja); tocar la elevada la baja. El hover pinta su plataforma (`hoveredPath`). Tiene filtro por ruta (con filtro muestra la ruta completa sin sangría). Se pliega con su botón: abierta por defecto en desktop, cerrada en mobile, donde se cierra sola al elegir.
+- **Lista de carpetas (`FolderList`):** panel arriba a la izquierda con todas las carpetas (sin la raíz) en orden de árbol, sangría por nivel y cantidad de archivos (contando subcarpetas). Tocar una hace lo mismo que el click en la ciudad (eleva y la cámara viaja); tocar la elevada la baja. El hover pinta su plataforma (`hoveredPath`). Tiene un buscador por ruta ("Buscar carpeta o archivo"): con texto muestra las carpetas que coinciden con su ruta completa y sin sangría y, debajo, hasta 50 archivos que coinciden (con un aviso de cuántos más hay). Tocar un archivo lo selecciona (`selectedIndex`, abre `BuildingPanel`) y eleva su carpeta para que la cámara viaje hasta él; los archivos de la raíz solo se seleccionan. Se pliega con su botón: abierta por defecto en desktop, cerrada en mobile, donde se cierra sola al elegir.
 - UI: `RaisedFolder`, chip flotante arriba de la leyenda, muestra la ruta elevada y un botón "Bajar" (con `Esc` en desktop); sin ninguna elevada, en mobile avisa "Tocá una carpeta para elevarla". En desktop los controles de la leyenda incluyen elevar y bajar.
 
 ## 11. Estado cliente (`store/cityStore.ts`, Zustand)
