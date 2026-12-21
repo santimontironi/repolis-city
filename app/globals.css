@@ -46,6 +46,15 @@
   mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, black 25%, transparent 80%);
 }
 
+/* Pisos de los edificios del hero: líneas finas del color del texto (su calor) cada 0,75rem. */
+@utility bg-floors {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 0.75rem,
+    color-mix(in oklab, currentColor 22%, transparent) 0.75rem calc(0.75rem + 1px)
+  );
+}
+
 /* Scroll fino con los colores del tema, para paneles sobre la escena. Chrome 121+ y Firefox usan las propiedades
    estándar; los pseudo-elementos ::-webkit-* quedan para Safari. */
 @utility scrollbar-themed {

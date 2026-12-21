@@ -76,10 +76,10 @@ app/
 components/
   city/        # CityCanvas, Ground, Districts, DistrictOutlines, Buildings, BuildingOutline, DistrictLabels,
                # KeyboardMovement, FolderFocus, Tooltip
-  ui/          # RepoInput, RecentCities, Analyzer, CityHeader (+ ScreenshotButton), ProgressPanel, BuildingPanel (+ PanelRow),
+  ui/          # RepoInput, RecentCities (+ RecentCityRow), Analyzer, CityHeader (+ ScreenshotButton), ProgressPanel, BuildingPanel (+ PanelRow),
                # Legend (+ LegendSwatch, ControlHint + Key), RaisedFolder, FolderList,
                # ColorModeToggle (+ ColorModeOption), ErrorState, FeaturedCities (+ FeaturedCityCard),
-               # SiteHeader (+ NavAnchor), ExampleRepoLink, SectionHeading, Glossary (+ GlossaryItem), SkylineBuilding,
+               # SiteHeader (+ NavAnchor), SectionHeading, HeroSkyline (+ HeroTower), Glossary (+ GlossaryItem), SkylineBuilding,
                # HowItWorks (+ HowStep), ClosingCta, SiteFooter (+ FooterLink)
 lib/
   github/      # client.ts (fetch base a la API de GitHub), parseRepoUrl.ts
@@ -356,13 +356,13 @@ Lógica:
 ## 9. Páginas y flujos
 
 ### 9.1 Home (`/`)
-- `SiteHeader`: logo (`public/images/logo.png`, link a `/`) y, desde md, anclas a `#glosario`, `#destacadas` y `#como` (`NavAnchor`).
-- Hero (`#inicio`): retícula `bg-blueprint`, título, bajada, `RepoInput` y "Probá con": un `ExampleRepoLink` por cada repo de `config.FEATURED_REPOS`.
-- Debajo, en orden: `Glossary` (`#glosario`, 4 tarjetas `GlossaryItem` con figuras de `SkylineBuilding`), `FeaturedCities` (`#destacadas`), `HowItWorks` (`#como`, 3 `HowStep`), `ClosingCta` (link a `#inicio`) y `SiteFooter`. Cada sección arranca con `SectionHeading` (rótulo mono numerado + h2).
+- `SiteHeader`: logo (`public/images/logo.png`, link a `/`) y, desde md, anclas a `#glosario`, `#destacadas`, `#recientes` ("Visitadas") y `#como` (`NavAnchor`).
+- Hero (`#inicio`): ocupa la pantalla menos el header. Retícula `bg-blueprint`, título grande, bajada y `RepoInput` (con el aviso "Solo repos públicos.") centrados; al pie, `HeroSkyline`: una ciudad de noche a todo el ancho (30 `HeroTower` fluidos, con los pisos marcados con `bg-floors`, que crecen con `animate-rise` al cargar y se desvanecen en los bordes). La mayoría son oscuros y unos pocos se iluminan con los colores de calor, con un brillo cálido que sube desde la ciudad. Los repos destacados no se repiten en el hero: están en `FeaturedCities`.
+- Debajo, en orden: `Glossary` (`#glosario`, 4 tarjetas `GlossaryItem` con figuras de `SkylineBuilding`), `FeaturedCities` (`#destacadas`), `RecentCities` (`#recientes`), `HowItWorks` (`#como`, 3 `HowStep`), `ClosingCta` (link a `#inicio`) y `SiteFooter`. Cada sección arranca con `SectionHeading` (rótulo mono numerado + h2).
 - Scroll suave a las anclas con `motion-safe:scroll-smooth` y `data-scroll-behavior="smooth"` en `<html>` (Next no lo aplica al navegar entre rutas).
 - `FeaturedCities` (server component dentro de `<Suspense>`, con `await connection()` para leer la base por request y no en el build): lee las ciudades con `featured: true` y muestra tarjetas (owner/repo, descripción, estrellas, cantidad de archivos). Para las tarjetas se seleccionan solo las columnas necesarias, sin `districts` ni `buildings`.
 - `RepoInput` (cliente): valida con `parseRepoUrl` y navega a `/city/{owner}/{repo}`.
-- `RecentCities` (cliente): debajo de "Probá con", "Visitaste hace poco" con un `ExampleRepoLink` por cada una de las últimas 5 ciudades abiertas en este navegador. Se guardan en `localStorage` (`repolis:recent`, array de `fullName`) cuando una ciudad llega a `status: "ready"`; al leerlas se descarta lo que no pase `parseRepoUrl`. Se lee con `useSyncExternalStore` (en el servidor no hay ninguna, así que no se renderiza) y escucha el evento `storage` para otras pestañas. Sin recientes, no se muestra.
+- `RecentCities` (cliente, sección `03 — VISITADAS`): las últimas 5 ciudades abiertas en este navegador, como una lista de filas `RecentCityRow` (ícono de historial, `owner/` + `repo` en mono, "Abrir"), a propósito distinta de las tarjetas de destacadas. Se guardan en `localStorage` (`repolis:recent`, array de `fullName`) cuando una ciudad llega a `status: "ready"`; al leerlas se descarta lo que no pase `parseRepoUrl`. Se lee con `useSyncExternalStore` (en el servidor arranca vacía y se completa al hidratar) y escucha el evento `storage` para otras pestañas. Sin recientes muestra un estado vacío, para que el ancla del header siempre tenga destino.
 
 ### 9.2 Ciudad (`/city/[owner]/[repo]`)
 - Server component dentro de `<Suspense>` (lee `params`): valida `owner`/`repo` (si no son válidos, `ErrorState` con `INVALID_URL`) y busca la ciudad en la base.

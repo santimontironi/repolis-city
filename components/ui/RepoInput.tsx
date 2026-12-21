@@ -53,9 +53,7 @@ export default function RepoInput() {
       ) : (
         <p id="repo-url-hint" className="flex flex-wrap items-center justify-center gap-x-2 text-base text-ink">
           <i className="bi bi-info-circle" aria-hidden="true" />
-          <span>
-            Solo repos públicos. También vale <span className="font-mono">owner/repo</span>.
-          </span>
+          <span>Solo repos públicos.</span>
         </p>
       )}
     </form>
