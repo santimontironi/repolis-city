@@ -16,6 +16,8 @@ Repolis convierte cualquier repositorio público de GitHub en una **ciudad 3D na
 
 Sirve para entender de un vistazo un codebase ajeno: qué partes son grandes, cómo está organizado y dónde está la actividad.
 
+**Probalo en vivo:** [repolis-city.vercel.app](https://repolis-city.vercel.app/)
+
 ---
 
 ## Qué se puede hacer
@@ -305,7 +307,9 @@ Lint y typecheck corren en CI (GitHub Actions) y en un hook `pre-push` de husky.
 
 ## Deploy
 
-Pensado para Vercel con la base en Neon ([`spec.md` §15](.claude/spec.md)):
+Desplegado en Vercel con la base en Neon: [repolis-city.vercel.app](https://repolis-city.vercel.app/) ([`spec.md` §15](.claude/spec.md)).
+
+Para desplegar una instancia propia:
 
 1. Cargar las variables de entorno en Vercel.
 2. Correr `npx prisma migrate deploy` contra la base de producción **antes** del deploy (nunca dentro del build).
