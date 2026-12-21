@@ -297,7 +297,7 @@ Abrí [http://localhost:3000](http://localhost:3000).
 | `npm run seed` | Analiza los repos de `FEATURED_REPOS` (`lib/config.ts`) y los guarda como destacados. Volver a correrlo los actualiza |
 | `npm run relayout` | Recalcula el layout de las ciudades guardadas cuando cambia `config.LAYOUT`, sin volver a llamar a GitHub |
 
-Los repos destacados se definen en un solo lugar, `FEATURED_REPOS` en `lib/config.ts`: de ahí salen el seed y los chips de "Probá con" de la home.
+Los repos destacados se definen en un solo lugar, `FEATURED_REPOS` en `lib/config.ts`: de ahí sale el seed.
 
 Lint y typecheck corren en CI (GitHub Actions) y en un hook `pre-push` de husky.
 
@@ -309,4 +309,4 @@ Pensado para Vercel con la base en Neon ([`spec.md` §15](.claude/spec.md)):
 
 1. Cargar las variables de entorno en Vercel.
 2. Correr `npx prisma migrate deploy` contra la base de producción **antes** del deploy (nunca dentro del build).
-3. Después del primer deploy, correr `npm run seed` con `DATABASE_URL` apuntando a producción. Sin este paso la home no muestra ciudades destacadas, y los chips de "Probá con" analizan el repo en el momento en lugar de abrirlo al instante.
+3. Después del primer deploy, correr `npm run seed` con `DATABASE_URL` apuntando a producción. Sin este paso la home no muestra ciudades destacadas.

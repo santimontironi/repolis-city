@@ -29,6 +29,7 @@ export default function SiteHeader() {
         <ul className="flex items-center gap-1 text-base max-md:hidden">
           <NavAnchor href="#glosario" label="Glosario" />
           <NavAnchor href="#destacadas" label="Ciudades destacadas" />
+          <NavAnchor href="#recientes" label="Visitadas" />
           <NavAnchor href="#como" label="Cómo funciona" />
         </ul>
       </nav>

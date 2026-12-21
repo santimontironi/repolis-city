@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import ExampleRepoLink from "@/components/ui/ExampleRepoLink";
+import RecentCityRow from "@/components/ui/RecentCityRow";
+import SectionHeading from "@/components/ui/SectionHeading";
 import { parseRecentCities, readRecentRaw } from "@/lib/recentCities";
 
 // Se actualiza si otra pestaña visita una ciudad.
@@ -10,20 +11,27 @@ function subscribe(onChange: () => void) {
   return () => window.removeEventListener("storage", onChange);
 }
 
-// Chips con las últimas ciudades que se abrieron en este navegador; en el servidor no hay ninguna.
+// Últimas ciudades abiertas en este navegador. Se muestra aunque esté vacía: el header siempre enlaza a #recientes.
 export default function RecentCities() {
+  // En el servidor no hay localStorage: arranca vacía y se completa al hidratar.
   const raw = useSyncExternalStore(subscribe, readRecentRaw, () => null);
   const recent = useMemo(() => parseRecentCities(raw), [raw]);
-  if (recent.length === 0) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted">
-      <span id="recent-title">Visitaste hace poco</span>
-      <ul aria-labelledby="recent-title" className="flex flex-wrap justify-center gap-2">
-        {recent.map((fullName) => (
-          <ExampleRepoLink key={fullName} fullName={fullName} />
-        ))}
-      </ul>
-    </div>
+    <section id="recientes" aria-labelledby="recent-title" className="mx-auto w-full max-w-6xl px-5 pt-24 md:px-8 md:pt-30">
+      <SectionHeading id="recent-title" kicker="03 — VISITADAS" title="Volvé a donde estabas" />
+      {recent.length > 0 ? (
+        <ul className="mt-10 divide-y divide-line overflow-hidden rounded-xl border border-line">
+          {recent.map((fullName) => (
+            <RecentCityRow key={fullName} fullName={fullName} />
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-10 flex items-center gap-3 rounded-xl border border-dashed border-line px-4 py-5 text-muted">
+          <i className="bi bi-clock-history" aria-hidden="true" />
+          Todavía no visitaste ninguna ciudad. Las que abras van a aparecer acá.
+        </p>
+      )}
+    </section>
   );
 }

@@ -4,7 +4,7 @@ import SectionHeading from "@/components/ui/SectionHeading";
 export default function HowItWorks() {
   return (
     <section id="como" aria-labelledby="how-title" className="mx-auto w-full max-w-6xl px-5 pt-24 md:px-8 md:pt-30">
-      <SectionHeading id="how-title" kicker="03 — CÓMO FUNCIONA" title="De URL a ciudad en segundos" />
+      <SectionHeading id="how-title" kicker="04 — CÓMO FUNCIONA" title="De URL a ciudad en segundos" />
       <ol className="mt-12 grid gap-10 md:grid-cols-3">
         <HowStep step="01" title="Pegás la URL">
           De cualquier repo público de GitHub, o solo <span className="font-mono text-ink">owner/repo</span>.
