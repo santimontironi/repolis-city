@@ -24,9 +24,10 @@ Runtime: toda ruta que use la base de datos o el análisis corre en **Node.js** 
 | `GITHUB_TOKEN` | Token fine-grained de GitHub con acceso de solo lectura a repos públicos. Solo servidor. |
 | `DATABASE_URL` | Connection string de Postgres. La usan la app en runtime y la CLI de Prisma (migraciones). |
 | `IP_HASH_SALT` | Salt para hashear IPs en el límite por IP. |
-| `NEXT_PUBLIC_SITE_URL` | URL pública del sitio (metadata y OG). |
 
-Se leen directo de `process.env`, sin validación ni tipado propio. En local viven en `.env.local`. En desarrollo, `DATABASE_URL` apunta a un Postgres local; en producción, a Neon. Ninguna variable sin prefijo `NEXT_PUBLIC_` llega al cliente.
+Se leen directo de `process.env`, sin validación ni tipado propio. En local viven en `.env.local`. En desarrollo, `DATABASE_URL` apunta a un Postgres local; en producción, a Neon. Ninguna llega al cliente.
+
+No hay `metadataBase`: en Vercel, Next arma las URLs absolutas de las imágenes OG con `VERCEL_PROJECT_PRODUCTION_URL` (producción) o `VERCEL_BRANCH_URL` (previews), que Vercel carga solo; en local usa `http://localhost:3000`.
 
 ## 3. Configuración (`lib/config.ts`)
 ```ts
